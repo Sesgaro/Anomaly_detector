@@ -76,9 +76,7 @@ static void buzzer_init(void)
 
 void hw_init(void)
 {
-    /* El bootloader de BTT salta aquí con sus periféricos configurados:
-     * apagar SysTick, limpiar interrupciones y volver al HSI antes de
-     * reconfigurar el PLL. */
+    /* venimos del bootloader de BTT: limpiar SysTick e interrupciones, volver al HSI */
     __disable_irq();
     SysTick->CTRL = 0;
     for (unsigned i = 0; i < sizeof(NVIC->ICER) / sizeof(NVIC->ICER[0]); i++) {

@@ -15,7 +15,7 @@ nivel de anomalía detectado.
   dirección (beamforming) y pasa la señal por un **autoencoder** entrenado solo
   con sonido *normal*. Si el autoencoder no logra reconstruir bien la señal, el
   error de reconstrucción sube y eso indica una anomalía.
-- El **M4** lee una IMU **MPU-9250/6500** por SPI (vibración) y un monitor de
+- El **M4** lee una IMU **MPU-9250/6500** por I2C (vibración) y un monitor de
   corriente **INA3221** por I2C (picos de corriente del motor cuando oscila),
   combina esa información con el puntaje acústico, vigila el estado del sistema
   (fail-safe) y envía las alertas a la PC por **Ethernet (LwIP)**.
@@ -45,7 +45,7 @@ nivel de anomalía detectado.
 ## 3. Flujo de señal
 
 ```
-INMP441 x2/x4 ──I2S/SAI──► M7: DMA + buffers ──► DOA (GCC-PHAT / SRP-PHAT)
+INMP441 x4 ────I2S/SAI──► M7: DMA + buffers ──► DOA (SRP-PHAT)
                                                    │ ángulo
                                                    ▼
                                        Beamforming (delay-and-sum)
@@ -56,7 +56,7 @@ INMP441 x2/x4 ──I2S/SAI──► M7: DMA + buffers ──► DOA (GCC-PHAT /
                                                    ▼
                                    ── SRAM4 + HSEM (IPC) ──
                                                    │
-MPU-9250/6500 ──SPI──► M4: features de vibración ──┤
+MPU-9250/6500 ──I2C──► M4: features de vibración ──┤
 INA3221 ──I2C──► M4: features de corriente ────────┤
 INA3221 pin CRITICAL ──EXTI──► FALLA inmediata ────┤
                                                    ▼
@@ -94,15 +94,17 @@ valores se guardan en la flash de la STM32.
 ## 4. Hardware e interfaces
 
 El cableado de cada sensor a los conectores Zio (CN7–CN10) de la Nucleo está en
-[docs/conexiones.md](docs/conexiones.md).
+[docs/conexiones.md](docs/conexiones.md). Los parámetros de la cadena de audio
+(muestreo, tramas, filtrado por ángulo) y el presupuesto de RAM, flash y CPU
+están en [docs/procesamiento_audio.md](docs/procesamiento_audio.md).
 
 ### Micrófonos: INMP441 (MEMS, salida I2S digital)
 
 - Salida I2S de 24 bits en una ranura de 32 bits. El pin `L/R` define si el
   micrófono transmite en el canal izquierdo o en el derecho.
-- **2 micrófonos:** comparten un bloque SAI (SD común): uno con `L/R=GND`
-  (izquierdo) y otro con `L/R=VDD` (derecho).
-- **4 micrófonos:** dos bloques SAI (`SAI1_A` maestro y `SAI1_B` en modo
+- **4 micrófonos** en un cuadrado de 12 cm: dos líneas de datos, cada una
+  con dos micrófonos (uno con `L/R=GND`, izquierdo, y otro con `L/R=VDD`,
+  derecho), en dos bloques SAI (`SAI1_A` maestro y `SAI1_B` en modo
   síncrono) con el **mismo BCLK/WS**. Para el DOA es crítico que todos los
   canales se muestreen con el mismo reloj, sin desfase entre bloques.
 - Frecuencia de muestreo prevista: 48 kHz (configurable a 16 kHz para el
@@ -111,23 +113,25 @@ El cableado de cada sensor a los conectores Zio (CN7–CN10) de la Nucleo está 
   espacial: `τ_max = d / c`. Con d = 10 cm, τ_max ≈ 0.29 ms ≈ 14 muestras a
   48 kHz. Para evitar aliasing espacial a la frecuencia f se requiere d < c / (2f).
 
-### IMU: MPU-9250 / MPU-6500 (SPI)
+### IMU: MPU-9250 / MPU-6500 (I2C)
 
 - Giroscopio y acelerómetro de 3 ejes; el MPU-9250 añade un magnetómetro
   (AK8963).
-- SPI de hasta 1 MHz para configurar los registros y de 20 MHz para leer los
-  datos, lo que permite muestrear a ~1–4 kHz y capturar la vibración.
-- El pin `INT` (data ready) dispara la lectura por DMA.
+- En la PCB comparte el I2C1 con el INA3221 (direcciones 0x68 y 0x40). A
+  400 kHz, leer los 6 ejes toma ~0.35 ms: alcanza ~1 kHz leyendo muestra por
+  muestra; para 2–4 kHz hay que leer su FIFO en ráfagas. Si hiciera falta más,
+  el SPI1 de expansión (PA5/PA6/PD7/PD14) admite hasta 20 MHz.
+- El pin `INT` (PF14) avisa que hay datos nuevos.
 - Nota: el MPU-9250 está descontinuado; el MPU-6500 es compatible a nivel de
   registros para el acelerómetro y el giroscopio.
 
 ### Monitor de corriente: INA3221 (I2C)
 
 - Tres canales de corriente y voltaje con resistencia shunt (rango del shunt:
-  ±163.8 mV; voltaje de bus de 0 a 26 V). El canal 3 mide la línea de **12 V
+  ±163.8 mV; voltaje de bus de 0 a 26 V). El canal 1 mide la línea de **12 V
   del motor**, que pasa por la PCB (entrada de la fuente → shunt → salida al
-  motor); los canales 1 y 2 quedan para la alimentación de la placa (por
-  ejemplo, 5 V y 3.3 V).
+  motor); el canal 2 mide la entrada de 5 V de la Nucleo (5V_EXT) y el canal 3
+  la barra de 3.3 V.
 - La resistencia shunt se elige según la corriente máxima del motor:
   `R = 0.163 V / I_max` (por ejemplo, 0.05 Ω da hasta ~3.2 A). En un sistema
   de 12 V el voltaje de bus queda dentro del rango del INA3221 (26 V máx.); hay
@@ -167,8 +171,8 @@ Protocolo UART propuesto (tramas binarias con encabezado, longitud y CRC):
 
 - STM32H745 → pantalla: nivel de alerta, ángulo DOA, puntajes, corriente y
   vibración.
-- Pantalla → STM32H745: nuevos umbrales, modo (2 o 4 micrófonos, ángulo de
-  enfoque) y reconocimiento de alarmas.
+- Pantalla → STM32H745: nuevos umbrales, ángulo de enfoque y apertura, y
+  reconocimiento de alarmas.
 
 ### Ethernet (LwIP)
 
@@ -179,17 +183,30 @@ Protocolo UART propuesto (tramas binarias con encabezado, longitud y CRC):
 - Protocolo propuesto:
   - **UDP** STM32 → PC: alertas y telemetría (nivel, puntaje acústico, puntaje
     de vibración, ángulo DOA, marca de tiempo).
-  - **TCP** PC → STM32: configuración (umbrales, número de micrófonos, ángulo
-    de enfoque elegido por el usuario, modo de captura de datos crudos).
+  - **TCP** PC → STM32: configuración (umbrales, ángulo de enfoque
+    elegido por el usuario, modo de captura de datos crudos).
 - CAN queda como opción a futuro; no es el bus principal.
 
 ## 5. Reparto de tareas M7 / M4
 
 | Núcleo | Tareas |
 |---|---|
-| **Cortex-M7** (480 MHz, FPU DP, caché) | Captura I2S/SAI por DMA (doble buffer); DOA: GCC-PHAT con 2 micrófonos y SRP-PHAT con 4 (enfoque en un punto fijo elegido por el usuario, con apertura del arco ajustable); beamforming delay-and-sum; extracción de features (FFT/log-mel con CMSIS-DSP); inferencia del autoencoder; cálculo del error de reconstrucción |
-| **Cortex-M4** (240 MHz) | Lectura de la IMU por SPI y DMA; lectura del INA3221 por I2C y atención a sus pines `CRITICAL`/`WARNING`; features de vibración y de corriente; fusión de los puntajes y máquina de estados de los niveles de alerta; fail-safe (watchdog del M7, verificación de sensores); pila Ethernet/LwIP con alertas y configuración; UART hacia la pantalla TFT35 y guardado de umbrales en flash |
+| **Cortex-M7** (480 MHz, FPU DP, caché) | Captura I2S/SAI por DMA (doble buffer); DOA con SRP-PHAT y 4 micrófonos (enfoque en un punto fijo elegido por el usuario, con apertura del arco ajustable); beamforming delay-and-sum; extracción de features (FFT/log-mel con CMSIS-DSP); inferencia del autoencoder; cálculo del error de reconstrucción |
+| **Cortex-M4** (240 MHz) | Lectura de la IMU por I2C (FIFO); lectura del INA3221 por I2C y atención a sus pines `CRITICAL`/`WARNING`; features de vibración y de corriente; fusión de los puntajes y máquina de estados de los niveles de alerta; fail-safe (watchdog del M7, verificación de sensores); pila Ethernet/LwIP con alertas y configuración; UART hacia la pantalla TFT35 y guardado de umbrales en flash |
 | **IPC** | Memoria compartida en **SRAM4** (estructuras con número de secuencia) + **HSEM** para exclusión mutua y notificación entre núcleos |
+
+Estado actual del firmware (`firmware/`, dos entornos de PlatformIO):
+
+- **M7** (`src/cm7/`, sin RTOS, 400 MHz): alimentación y relojes, arranque
+  del M4, captura de los micrófonos, DOA con SRP-PHAT, compuerta y
+  beamforming. Publica cada bloque en `common/ipc.h` (SRAM4, no cacheable).
+- **M4** (`src/cm4/`, FreeRTOS, 200 MHz): tareas `supervisor` (latido del M7),
+  `sensores` (INA3221 y MPU-9250 por I2C1), `pantalla` (enlace USART2,
+  actualización de su firmware, botón, LEDs), `log` y `red` (Ethernet: toda la
+  información y la depuración salen por UDP; ver `firmware/include/eth.h`).
+- Falta: entrenar el autoencoder con el motor, fusión real de niveles y
+  guardado de umbrales en flash. No hay datos simulados: lo que no tiene dato
+  real sale en 0.
 
 ### Fail-safe
 
@@ -230,13 +247,13 @@ detector las identifica:
 |---|---|---|
 | 0 | **Pantalla TFT35 B1**: firmware propio con PlatformIO (reloj, LCD por FSMC, táctil XPT2046, UART), interfaz de estado y ajuste de umbrales, protocolo UART con un simulador en la PC | Pantalla funcional, controlada desde la PC como si fuera la STM32H745 |
 | 1 | Esqueleto de la STM32H745: proyecto CubeMX doble núcleo (M7 + M4), estructura del repo, relojes, UART de depuración, IPC básico HSEM + SRAM4 | Ambos núcleos arrancan e intercambian un contador |
-| 2 | Captura de audio: INMP441 por SAI + DMA (2 micrófonos); envío de audio crudo a la PC (UART/USB o Ethernet) | Grabaciones WAV estéreo desde la STM32 |
+| 2 | Captura de audio: 4 INMP441 por SAI + DMA; envío de audio crudo a la PC (UART/USB o Ethernet) | Grabaciones WAV desde la STM32 |
 | 3 | Ethernet: LwIP en el M4, UDP de telemetría y TCP de configuración; programa receptor en la PC | La PC recibe paquetes de prueba |
 | 4 | Banco de pruebas en la PC: control PID del motor con hot-swap y registro sincronizado | Datasets normales y con fallas inducidas |
 | 5 | Prototipo en la PC (Python): GCC-PHAT, beamforming, features y entrenamiento del autoencoder | Modelo entrenado y umbrales calibrados |
-| 6 | DSP embebido en el M7: GCC-PHAT y beamforming con CMSIS-DSP, validados contra el prototipo | Ángulo DOA en tiempo real |
+| 6 | DSP embebido en el M7: SRP-PHAT y beamforming con CMSIS-DSP, validados contra el prototipo | Ángulo DOA en tiempo real |
 | 7 | Autoencoder en el M7 (X-CUBE-AI / TFLite Micro / CMSIS-NN) | Error de reconstrucción en tiempo real |
-| 8 | IMU por SPI e INA3221 por I2C en el M4 (con pines de alerta por hardware); fusión, niveles de alerta y fail-safe; enlace UART con la pantalla y umbrales guardados en flash | Alertas `NORMAL/ADVERTENCIA/ANOMALIA/FALLA` en la PC y en la pantalla |
+| 8 | IMU e INA3221 por I2C en el M4 (con pines de alerta por hardware); fusión, niveles de alerta y fail-safe; enlace UART con la pantalla y umbrales guardados en flash | Alertas `NORMAL/ADVERTENCIA/ANOMALIA/FALLA` en la PC y en la pantalla |
 | 9 | Validación de punta a punta con fallas inducidas por el PID | Métricas de detección |
 | 10 | Escalamiento a 4 micrófonos (2 bloques SAI síncronos, SRP-PHAT, ángulo elegido por el usuario) | DOA con 4 micrófonos |
 
@@ -260,7 +277,7 @@ antes en protoboard:
 ## 8. Estructura prevista del repositorio
 
 ```
-firmware/        Proyecto STM32CubeIDE/CMake (CM7/, CM4/, Common/ para IPC)
+firmware/        PlatformIO: src/cm7 (audio), src/cm4 (FreeRTOS), test_host (DSP en la PC)
 common/          Código compartido entre firmwares (protocolo UART de la pantalla)
 pc/              Herramientas en Python
   display_sim/   Simulador de la STM32H745 para probar la pantalla

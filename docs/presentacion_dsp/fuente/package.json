@@ -1,0 +1,12 @@
+{
+  "name": "ray-mod-presentacion",
+  "version": "1.0.0",
+  "description": "Genera RAY-MOD.pptx, RAY-MOD.html, los GIF y los videos",
+  "type": "commonjs",
+  "dependencies": {
+    "@material-symbols/svg-500": "^0.27.0",
+    "pptxgenjs": "^3.12.0",
+    "puppeteer-core": "^23.11.1",
+    "jszip": "^3.10.1"
+  }
+}

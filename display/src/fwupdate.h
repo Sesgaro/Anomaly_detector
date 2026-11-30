@@ -4,16 +4,8 @@
 #include <stdint.h>
 #include <stdbool.h>
 
-/*
- * Actualización del firmware de la pantalla por el UART del enlace.
- *
- * 1. FW_BEGIN: borra un área de la flash SPI W25Qxx.
- * 2. FW_DATA:  guarda cada bloque en la W25Qxx (en orden).
- * 3. FW_END:   verifica el CRC32 y la tabla de vectores; si todo está bien,
- *              una rutina en RAM copia la imagen a 0x08008000 y reinicia.
- *
- * El bootloader de BTT (0x08000000–0x08007FFF) nunca se toca.
- */
+/* Actualización por UART: FW_BEGIN borra la W25Qxx, FW_DATA guarda bloques,
+ * FW_END verifica CRC y vectores y copia a 0x08008000. El bootloader no se toca. */
 
 /* Procesa una trama FW_*; responde con FW_ACK por el enlace. */
 void fwupdate_handle(uint8_t type, const uint8_t *payload, uint8_t len);

@@ -130,11 +130,10 @@ int main(int argc, char **argv)
 
     /* 4 micrófonos: vuelta completa, enfoque cerca de ±180° */
     alive = 1;
-    cfg.n_mics = 4;
     cfg.focus_ddeg = 2400;
     cfg.aperture_ddeg = 600;
     st.level = DL_LEVEL_NORMAL;
-    st.flags = DL_FLAG_DETECTOR_OK | DL_FLAG_ETH_LINK | DL_FLAG_DOA_VALID | DL_FLAG_FOUR_MICS;
+    st.flags = DL_FLAG_DETECTOR_OK | DL_FLAG_ETH_LINK | DL_FLAG_DOA_VALID;
     st.doa_ddeg = 2550;
     run(300);
     snprintf(path, sizeof path, "%s/6_estado_4mic.ppm", out); save(path);

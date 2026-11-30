@@ -4,13 +4,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 
-/*
- * Rueda (encoder) de la TFT35 B1 y sus dos LEDs RGB (D1 y D2).
- * Pines según el firmware oficial de BTT para la variante B1:
- *   ENCA PA8, ENCB PC9, botón PC8 (activos en bajo, con pull-up),
- *   ENC_EN PC6 (salida hacia la placa madre, se deja en bajo),
- *   LEDs: 2 WS2812 en cadena en PC7.
- */
+/* Rueda (ENCA PA8, ENCB PC9, botón PC8, ENC_EN PC6) y 2 LEDs WS2812 en PC7 */
 
 typedef enum {
     KNOB_EV_NONE = 0,

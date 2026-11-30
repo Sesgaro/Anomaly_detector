@@ -1,16 +1,5 @@
-/*
- * Interfaz de la pantalla, estilo Material 3 Expressive (modo oscuro, azul).
- *
- * Riel de navegación con 4 destinos:
- *   Estado   nivel de alerta, dial con el ángulo DOA y tarjetas de audio,
- *            vibración y corriente.
- *   Umbral   ajuste de los 6 umbrales (se envían a la STM32H745).
- *   Enfoque  arreglo de micrófonos, modo DOA y ángulo de enfoque.
- *   Sistema  brillo, LEDs de la rueda, calibración e información.
- *
- * Rueda: girar ajusta el valor activo de la página, clic confirma o pasa al
- * siguiente, mantener presionado cambia de página.
- */
+/* Interfaz Material 3 Expressive. Páginas: Estado, Umbral, Enfoque, Sistema.
+ * Rueda: girar ajusta, clic confirma, mantener cambia de página. */
 #include "ui.h"
 #include "ui_dial.h"
 #include "theme.h"
@@ -80,13 +69,11 @@ static lv_obj_t *dial_thr, *lbl_thr_status, *btn_thr_send, *btn_thr_reset;
 
 static dl_config_t cfg_edit;
 static bool cfg_loaded;
-static lv_obj_t *dial_focus, *seg_mics, *seg_aperture, *lbl_cfg_status;
+static lv_obj_t *dial_focus, *seg_aperture, *lbl_cfg_status;
 static dl_config_t cfg_remote;     /* última configuración confirmada por la H745 */
 static bool focus_target_aperture; /* la rueda ajusta la apertura en vez del ángulo */
 static const int aperture_presets[] = { 15, 30, 60, 90 };
-static const int presets_2mic[5] = { 0, 45, 90, 135, 180 };
-static const int presets_4mic[5] = { 0, 90, 180, 270, 45 };
-static lv_obj_t *preset_lbl[5];
+static const int presets[5] = { 0, 90, 180, 270, 45 };
 
 /* ---------------------------------------------------------------- sistema */
 
@@ -243,10 +230,10 @@ static void build_state(lv_obj_t *p)
     lv_obj_set_style_pad_all(dc, 4, 0);
     dial_doa = ui_dial_create(dc, 184);
     lv_obj_align(dial_doa, LV_ALIGN_TOP_MID, 0, 0);
-    ui_dial_set_range(dial_doa, 0, 180);
-    ui_dial_set_sweep(dial_doa, 180);
+    ui_dial_set_range(dial_doa, 0, 360);
+    ui_dial_set_sweep(dial_doa, 360);
     ui_dial_set_text(dial_doa, "--", "Ángulo DOA");
-    lbl_doa_info = m3_label(dc, "2 mic · apertura 30°", &font_body, M3_ON_SURFACE_VARIANT);
+    lbl_doa_info = m3_label(dc, "Apertura 30°", &font_body, M3_ON_SURFACE_VARIANT);
     lv_obj_align(lbl_doa_info, LV_ALIGN_BOTTOM_MID, 0, -10);
 
     m_audio = make_metric(p, IC_AUDIO, "Audio (error AE)", 72);
@@ -254,10 +241,16 @@ static void build_state(lv_obj_t *p)
     m_curr  = make_metric(p, IC_CHARGE, "Corriente motor", 236);
 }
 
-static void metric_set(metric_t *m, uint16_t v, uint16_t warn, uint16_t anom,
+/* valid = false: sin dato, "--" y barra vacía */
+static void metric_set(metric_t *m, bool valid, uint16_t v, uint16_t warn, uint16_t anom,
                        uint8_t decimals, const char *unit)
 {
     char buf[24];
+    if (!valid) {
+        lv_bar_set_value(m->bar, 0, LV_ANIM_OFF);
+        lv_label_set_text(m->value, "--");
+        return;
+    }
     uint32_t max = anom ? (uint32_t)anom * 3u / 2u : 1000u;
 
     lv_bar_set_range(m->bar, 0, (int32_t)max);
@@ -442,27 +435,17 @@ static int aperture_deg(const dl_config_t *c)
 static void cfg_refresh(void)
 {
     char buf[12], cap[28];
-    bool four = cfg_edit.n_mics == 4;
     int deg = cfg_edit.focus_ddeg / 10;
     int ap = aperture_deg(&cfg_edit);
 
-    if (four) {
-        /* Vuelta completa: 0–359°, al pasar de 359 vuelve a 0 */
-        deg %= 360;
-        if (deg < 0) deg += 360;
-    } else {
-        deg = deg < 0 ? 0 : (deg > 180 ? 180 : deg);
-    }
+    /* Vuelta completa: 0–359°, al pasar de 359 vuelve a 0 */
+    deg %= 360;
+    if (deg < 0) deg += 360;
     cfg_edit.focus_ddeg = (int16_t)(deg * 10);
     cfg_edit.aperture_ddeg = (uint16_t)(ap * 10);
 
-    const int *presets = four ? presets_4mic : presets_2mic;
-    for (int i = 0; i < 5; i++)
-        if (preset_lbl[i])
-            lv_label_set_text_fmt(preset_lbl[i], "%d°", presets[i]);
-
-    ui_dial_set_sweep(dial_focus, four ? 360 : 180);
-    ui_dial_set_range(dial_focus, 0, four ? 360 : 180);
+    ui_dial_set_sweep(dial_focus, 360);
+    ui_dial_set_range(dial_focus, 0, 360);
     ui_dial_set_value(dial_focus, deg);
     ui_dial_set_band(dial_focus, true, deg - ap / 2, deg + ap / 2);
     if (focus_target_aperture) {
@@ -475,7 +458,6 @@ static void cfg_refresh(void)
         ui_dial_set_accent(dial_focus, M3_PRIMARY, M3_PRIMARY_CONTAINER);
     }
     ui_dial_set_text(dial_focus, buf, cap);
-    m3_segmented_select(seg_mics, cfg_edit.n_mics == 4 ? 1 : 0);
 
     int sel = -1;
     for (int i = 0; i < 4; i++)
@@ -526,12 +508,6 @@ static void dial_focus_cb(lv_event_t *e)
     focus_toggle_target();
 }
 
-static void mics_cb(lv_event_t *e)
-{
-    cfg_edit.n_mics = m3_segmented_selected(lv_event_get_target(e)) == 1 ? 4 : 2;
-    cfg_changed();
-}
-
 static void aperture_cb(lv_event_t *e)
 {
     int i = m3_segmented_selected(lv_event_get_target(e));
@@ -543,7 +519,6 @@ static void aperture_cb(lv_event_t *e)
 static void preset_cb(lv_event_t *e)
 {
     int i = (int)(intptr_t)lv_event_get_user_data(e);
-    const int *presets = cfg_edit.n_mics == 4 ? presets_4mic : presets_2mic;
     cfg_edit.focus_ddeg = (int16_t)(presets[i] * 10);
     cfg_changed();
 }
@@ -565,7 +540,6 @@ static lv_obj_t *section_title(lv_obj_t *parent, const char *txt)
 static void build_focus(lv_obj_t *p)
 {
     static const char *steps[] = { "-10", "-1", "+1", "+10" };
-    static const char *mics[] = { "2 mic", "4 mic" };
     static const char *apertures[] = { "15°", "30°", "60°", "90°" };
 
     lv_obj_t *dc = m3_card(p, M3_SURFACE_CONT, 28);
@@ -590,8 +564,6 @@ static void build_focus(lv_obj_t *p)
     lv_obj_set_flex_flow(rc, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(rc, 4, 0);
 
-    section_title(rc, "Arreglo");
-    seg_mics = m3_segmented(rc, mics, 2, 86, 34, mics_cb);
     section_title(rc, "Apertura del arco");
     seg_aperture = m3_segmented(rc, apertures, 4, 42, 34, aperture_cb);
     section_title(rc, "Atajos");
@@ -603,9 +575,8 @@ static void build_focus(lv_obj_t *p)
     lv_obj_set_style_pad_row(row, 4, 0);
     for (int i = 0; i < 5; i++) {
         char t[8];
-        lv_snprintf(t, sizeof(t), "%d°", presets_2mic[i]);
+        lv_snprintf(t, sizeof(t), "%d°", presets[i]);
         lv_obj_t *b = m3_button(row, t, M3_SURFACE_CONT_HIGHEST, M3_ON_SURFACE, i < 3 ? 54 : 83, 32);
-        preset_lbl[i] = lv_obj_get_child(b, 0);
         lv_obj_add_event_cb(b, preset_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
     }
 
@@ -613,7 +584,6 @@ static void build_focus(lv_obj_t *p)
     lv_obj_set_pos(b, 200, 262);
     lv_obj_add_event_cb(b, cfg_send_cb, LV_EVENT_CLICKED, NULL);
 
-    cfg_edit.n_mics = 2;
     cfg_edit.focus_ddeg = 900;
     cfg_edit.aperture_ddeg = 300;
     cfg_refresh();
@@ -826,9 +796,6 @@ static void update_state(bool alive, const dl_status_t *st)
     }
 
     /* Dial DOA */
-    bool four = (st->flags & DL_FLAG_FOUR_MICS) != 0;
-    ui_dial_set_range(dial_doa, 0, four ? 360 : 180);
-    ui_dial_set_sweep(dial_doa, four ? 360 : 180);
     ui_dial_set_accent(dial_doa, lvl == DL_LEVEL_NORMAL ? M3_PRIMARY : on, M3_PRIMARY_CONTAINER);
     if (st->flags & DL_FLAG_DOA_VALID) {
         ui_dial_set_value(dial_doa, st->doa_ddeg / 10);
@@ -839,12 +806,14 @@ static void update_state(bool alive, const dl_status_t *st)
     }
     int focus = cfg_remote.focus_ddeg / 10, ap = aperture_deg(&cfg_remote);
     ui_dial_set_band(dial_doa, cfg_loaded, focus - ap / 2, focus + ap / 2);
-    lv_label_set_text_fmt(lbl_doa_info, "%d mic · apertura %d°", four ? 4 : 2, ap);
+    lv_label_set_text_fmt(lbl_doa_info, "Apertura %d°", ap);
 
-    metric_set(&m_audio, st->audio_score_m, thr_remote.audio_warn_m, thr_remote.audio_anom_m, 3, "");
-    metric_set(&m_vib, st->vib_rms_mg, thr_remote.vib_warn_mg, thr_remote.vib_anom_mg, 0, "mg");
+    metric_set(&m_audio, st->flags & DL_FLAG_AUDIO_OK, st->audio_score_m,
+               thr_remote.audio_warn_m, thr_remote.audio_anom_m, 3, "");
+    metric_set(&m_vib, st->flags & DL_FLAG_VIB_OK, st->vib_rms_mg,
+               thr_remote.vib_warn_mg, thr_remote.vib_anom_mg, 0, "mg");
     int16_t i_motor = st->current_ma[DL_MOTOR_CH];
-    metric_set(&m_curr, i_motor < 0 ? 0 : (uint16_t)i_motor,
+    metric_set(&m_curr, st->flags & DL_FLAG_INA_OK, i_motor < 0 ? 0 : (uint16_t)i_motor,
                thr_remote.current_warn_ma, thr_remote.current_crit_ma, 0, "mA");
 }
 

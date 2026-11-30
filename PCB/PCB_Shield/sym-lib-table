@@ -1,0 +1,4 @@
+(sym_lib_table
+  (version 7)
+  (lib (name "PCB_Shell")(type "KiCad")(uri "${KIPRJMOD}/PCB_Shell.kicad_sym")(options "")(descr "Simbolos del proyecto"))
+)

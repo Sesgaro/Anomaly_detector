@@ -1,0 +1,28 @@
+{
+  "meta": {
+    "filename": "pcb_shell.kicad_pro",
+    "version": 1
+  },
+  "sheets": [
+    [
+      "7ded1cb8-0547-516d-a7f6-d4c083a7d11d",
+      "Root"
+    ],
+    [
+      "46a93f31-dcf1-5724-a26a-03d48438a4a7",
+      "Alimentacion, proteccion y filtro"
+    ],
+    [
+      "0ac554fb-a3fa-5edd-bd28-83c0611afd94",
+      "Arreglo de microfonos I2S (esquinas del shield)"
+    ],
+    [
+      "04e3633c-da0e-5991-b190-c66b8b73bd45",
+      "Pantalla, sensores y expansion"
+    ],
+    [
+      "c56fcd96-097a-5b2a-a410-028bf0a80f93",
+      "Conectores ST morpho hacia la NUCLEO-H745ZI-Q"
+    ]
+  ]
+}

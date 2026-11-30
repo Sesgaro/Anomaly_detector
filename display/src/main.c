@@ -1,7 +1,4 @@
-/*
- * Firmware de la pantalla BTT TFT35 B1 V3.0 para el detector de anomalías.
- * Muestra el estado que envía la STM32H745 y permite ajustar los umbrales.
- */
+/* Pantalla BTT TFT35 B1: muestra el estado de la H745 y ajusta umbrales */
 #include "board.h"
 #include "hw.h"
 #include "lcd.h"

@@ -1,0 +1,265 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DFT y FFT</title>
+<meta name="description" content="Infografía horizontal (16:9, modo oscuro) sobre la DFT, la FFT y el dominio de la frecuencia.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Roboto+Flex:opsz,wght@8..144,400..900&family=Roboto+Mono:wght@500;700&display=swap" rel="stylesheet">
+<style>
+/* Paleta oscura de la pantalla (display/src/theme.h). Roles marcados "derivado" no están en theme.h. */
+:root {
+  --primary:#A8C8FF; --on-primary:#0A305F; --primary-container:#284777; --on-primary-container:#D6E3FF;
+  --secondary:#BEC6DC; /* derivado */ --secondary-container:#3E4759; --on-secondary-container:#DAE2F9;
+  --tertiary:#DCBCE0; --on-tertiary:#3F2844; /* derivado */
+  --tertiary-container:#573E5C; --on-tertiary-container:#FAD8FD; /* derivados */
+  --surface:#111318; --surface-container-lowest:#0C0E13; /* derivado */
+  --surface-container-low:#191C20; --surface-container:#1D2024; --surface-container-high:#282A2F; --surface-container-highest:#33353A;
+  --on-surface:#E2E2E9; --on-surface-variant:#C4C6D0; --outline:#8E9099; --outline-variant:#44474E;
+  --warn:#F5BF48; --warn-c:#5B4300; --on-warn-c:#FFDF9E;
+  --anom:#FFB783; --anom-c:#6E3900; --on-anom-c:#FFDCC4;
+  color-scheme: dark;
+}
+@page { size: 1600px 900px; margin: 0; }
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body { background: var(--surface-container-lowest); overflow: hidden; display: grid; place-items: center;
+  font-family: "Roboto Flex", system-ui, sans-serif; color: var(--on-surface);
+  -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.page { position: relative; width: 1600px; height: 900px; flex: none; overflow: hidden; background: var(--surface);
+  padding: 22px 28px 24px; display: flex; flex-direction: column; gap: 14px;
+  font-size: 14px; line-height: 19px; letter-spacing: .2px; transform-origin: center center; }
+@media print {
+  html, body { height: auto; overflow: visible; display: block; background: var(--surface); }
+  .page { transform: none !important; }
+}
+h1, h2, h3, p { margin: 0; letter-spacing: 0; }
+.muted { color: var(--on-surface-variant); }
+.kicker { font-size: 12px; line-height: 15px; font-weight: 800; letter-spacing: .8px; text-transform: uppercase; color: var(--primary); }
+/* Espacios libres para ilustraciones: mismo tono que la hoja, sin contenido */
+.slot { background: var(--surface); border-radius: 24px; flex: none; }
+
+/* Encabezado */
+.head { position: relative; text-align: center; padding-top: 2px; }
+.head h1 { font-weight: 850; font-stretch: 112%; font-size: 44px; line-height: 50px; }
+.head h1 em { font-style: normal; color: var(--primary); }
+.head p { font-size: 18px; line-height: 24px; font-weight: 600; color: var(--on-surface-variant); margin-top: 2px; }
+.deco { position: absolute; pointer-events: none; }
+.deco use { fill: var(--primary-container); }
+
+/* Columnas */
+.cols { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 14px; flex: 1; min-height: 0; }
+.col { display: flex; flex-direction: column; gap: 14px; min-height: 0; }
+.card { background: var(--surface-container); border-radius: 32px; padding: 16px 18px; display: flex; flex-direction: column; gap: 10px; min-height: 0; }
+.card.grow { flex: 1; }
+.card h2 { font-size: 21px; line-height: 26px; font-weight: 850; }
+.card h2 small { display: block; font-size: 12px; line-height: 15px; font-weight: 700; letter-spacing: .6px; text-transform: uppercase; color: var(--primary); margin-bottom: 2px; }
+.c1 { border-radius: 48px 32px 32px 32px; }
+.c3 { border-radius: 32px 48px 32px 32px; }
+.c4 { border-radius: 32px 32px 32px 12px; background: var(--surface-container-high); }
+.c6 { border-radius: 32px 32px 12px 48px; }
+
+/* Tiempo -> frecuencia */
+.domains { display: flex; align-items: center; gap: 8px; }
+.pill { display: inline-flex; align-items: center; gap: 6px; border-radius: 999px; padding: 4px 12px; font-size: 13px; font-weight: 750; white-space: nowrap; }
+.p-pri { background: var(--primary-container); color: var(--on-primary-container); }
+.p-ter { background: var(--tertiary-container); color: var(--on-tertiary-container); }
+.p-sec { background: var(--secondary-container); color: var(--on-secondary-container); }
+.p-anom { background: var(--anom-c); color: var(--on-anom-c); }
+.p-warn { background: var(--warn-c); color: var(--on-warn-c); }
+.arrow { flex: 1; height: 2px; background: var(--outline); position: relative; min-width: 16px; }
+.arrow::after { content: ""; position: absolute; right: -2px; top: -5px; width: 9px; height: 12px; background: var(--outline); clip-path: polygon(0 0, 100% 50%, 0 100%); }
+
+/* Aplicaciones */
+.apps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; flex: 1; min-height: 0; }
+.app { display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center; font-weight: 750; font-size: 13.5px; line-height: 17px; }
+.app .slot { width: 100%; flex: 1; min-height: 0; }
+.app:nth-child(1) .slot { border-radius: 40px 16px 40px 16px; }
+.app:nth-child(2) .slot { border-radius: 999px; }
+.app:nth-child(3) .slot { border-radius: 16px 40px 16px 40px; }
+
+/* Fórmulas */
+.formula { background: var(--surface-container-highest); border-radius: 20px; padding: 10px 16px; display: flex; align-items: center; justify-content: center; gap: 8px;
+  font-size: 22px; line-height: 26px; font-family: "Roboto Flex", serif; white-space: nowrap; }
+.formula.sm { font-size: 16px; padding: 8px 10px; }
+.formula i { font-style: italic; font-weight: 500; }
+.formula sup { font-size: .62em; vertical-align: .75em; line-height: 0; }
+.sum { display: inline-flex; flex-direction: column; align-items: center; line-height: 1; margin: 0 2px; }
+.sum b { font-size: 34px; font-weight: 400; line-height: 30px; }
+.sum span { font-size: 11px; font-style: italic; }
+.kk { font-size: 13px; color: var(--on-surface-variant); margin-left: 14px; font-family: "Roboto Flex", sans-serif; }
+.fnote { font-size: 12.5px; line-height: 16px; color: var(--on-surface-variant); text-align: center; }
+.tag { display: inline-block; font-size: 11px; font-weight: 800; letter-spacing: .6px; text-transform: uppercase; color: var(--tertiary); }
+.row { display: flex; gap: 12px; align-items: stretch; min-height: 0; }
+.cookie-num { flex: none; width: 96px; height: 96px; position: relative; display: grid; place-items: center; text-align: center; }
+.cookie-num svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.cookie-num svg use { fill: var(--primary); }
+.cookie-num b { position: relative; color: var(--on-primary); font-size: 15px; line-height: 17px; font-weight: 850; }
+
+/* Tabla DFT vs FFT */
+.vs { display: grid; grid-template-columns: 96px 1fr 1fr; gap: 6px; font-size: 13px; line-height: 17px; flex: 1; min-height: 0; grid-template-rows: auto 1fr auto auto auto; }
+.vs .h { border-radius: 16px; padding: 6px 10px; font-weight: 850; font-size: 16px; text-align: center; }
+.vs .h.d { background: var(--anom-c); color: var(--on-anom-c); border-radius: 20px 8px 8px 8px; }
+.vs .h.f { background: var(--primary-container); color: var(--on-primary-container); border-radius: 8px 20px 8px 8px; }
+.vs .k { color: var(--on-surface-variant); font-weight: 700; display: flex; align-items: center; font-size: 12.5px; }
+.vs .v { background: var(--surface-container-high); border-radius: 12px; padding: 5px 10px; display: flex; align-items: center; }
+.vs .big { font-family: "Roboto Mono", monospace; font-weight: 700; font-size: 16px; }
+.vs .d-c { color: var(--anom); } .vs .f-c { color: var(--primary); }
+.vs .slot { border-radius: 20px; }
+
+/* Ejemplo: ruido -> espectro */
+.ex { display: flex; align-items: center; gap: 10px; flex: 1; min-height: 0; }
+.ex .slot { flex: 1; align-self: stretch; }
+.ex .slot:first-child { border-radius: 28px 12px 12px 28px; }
+.ex .slot:last-child { border-radius: 12px 28px 28px 12px; }
+.ex .mid { display: flex; flex-direction: column; align-items: center; gap: 6px; flex: none; }
+.ex .mid .pill { background: var(--tertiary); color: var(--on-tertiary); }
+
+/* Banda inferior */
+.band { background: var(--surface-container-low); border-radius: 48px; padding: 14px 16px 14px 24px; display: grid; grid-template-columns: 220px repeat(4, 1fr); gap: 12px; align-items: stretch; height: 178px; flex: none; }
+.band .ttl { display: flex; flex-direction: column; justify-content: center; gap: 4px; }
+.band .ttl h2 { font-size: 22px; line-height: 26px; font-weight: 850; }
+.blk { background: var(--surface-container); border-radius: 28px; padding: 12px 14px; display: grid; grid-template-columns: 84px 1fr; gap: 12px; align-items: center; }
+.blk:nth-child(3) { border-radius: 12px 28px 28px 28px; } .blk:nth-child(5) { border-radius: 28px 28px 12px 28px; }
+.blk .slot { width: 84px; height: 84px; border-radius: 28px; }
+.blk:nth-child(3) .slot, .blk:nth-child(5) .slot { border-radius: 999px; }
+.blk h3 { font-size: 15.5px; line-height: 19px; font-weight: 850; margin-bottom: 4px; }
+.blk ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 3px; font-size: 12.5px; line-height: 16px; color: var(--on-surface-variant); }
+.blk li { padding-left: 12px; position: relative; }
+.blk li::before { content: ""; position: absolute; left: 0; top: 6px; width: 5px; height: 5px; border-radius: 1px; background: var(--primary); transform: rotate(45deg); }
+.blk .chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.blk .chips span { font-size: 11px; font-weight: 750; padding: 1px 8px; border-radius: 999px; background: var(--secondary-container); color: var(--on-secondary-container); }
+
+@media screen and (prefers-reduced-motion: no-preference) {
+  .spin { animation: spin 60s linear infinite; transform-origin: 100px 100px; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs><path id="cookie9" d="M196.0,100.0 L195.6,103.3 L194.2,106.6 L192.2,109.7 L189.6,112.6 L186.7,115.3 L183.7,117.8 L180.8,120.2 L178.4,122.5 L176.5,124.8 L175.2,127.4 L174.5,130.1 L174.5,133.2 L174.9,136.5 L175.5,140.2 L176.2,144.0 L176.7,147.9 L176.9,151.8 L176.4,155.5 L175.3,158.9 L173.5,161.7 L171.1,164.0 L168.0,165.6 L164.4,166.7 L160.5,167.2 L156.6,167.4 L152.7,167.4 L149.0,167.4 L145.6,167.6 L142.6,168.2 L140.0,169.3 L137.7,171.0 L135.7,173.3 L133.9,176.1 L132.0,179.3 L130.1,182.7 L128.0,186.0 L125.6,189.1 L122.9,191.7 L119.9,193.5 L116.7,194.5 L113.3,194.7 L109.9,194.0 L106.5,192.5 L103.2,190.4 L100.0,188.0 L97.0,185.5 L94.2,183.1 L91.5,181.1 L88.8,179.6 L86.1,178.8 L83.3,178.6 L80.3,179.1 L77.0,180.1 L73.6,181.3 L69.9,182.7 L66.1,183.9 L62.3,184.7 L58.6,184.9 L55.1,184.4 L52.0,183.1 L49.3,181.1 L47.2,178.3 L45.5,175.0 L44.3,171.3 L43.4,167.4 L42.8,163.6 L42.1,159.9 L41.4,156.6 L40.3,153.8 L38.7,151.4 L36.7,149.5 L34.0,147.9 L30.9,146.6 L27.5,145.3 L23.8,144.0 L20.1,142.5 L16.7,140.6 L13.7,138.4 L11.4,135.8 L9.8,132.8 L9.1,129.5 L9.2,126.0 L10.1,122.4 L11.5,118.8 L13.3,115.3 L15.3,111.9 L17.2,108.7 L18.7,105.7 L19.7,102.8 L20.0,100.0 L19.7,97.2 L18.7,94.3 L17.2,91.3 L15.3,88.1 L13.3,84.7 L11.5,81.2 L10.1,77.6 L9.2,74.0 L9.1,70.5 L9.8,67.2 L11.4,64.2 L13.7,61.6 L16.7,59.4 L20.1,57.5 L23.8,56.0 L27.5,54.7 L30.9,53.4 L34.0,52.1 L36.7,50.5 L38.7,48.6 L40.3,46.2 L41.4,43.4 L42.1,40.1 L42.8,36.4 L43.4,32.6 L44.3,28.7 L45.5,25.0 L47.2,21.7 L49.3,18.9 L52.0,16.9 L55.1,15.6 L58.6,15.1 L62.3,15.3 L66.1,16.1 L69.9,17.3 L73.6,18.7 L77.0,19.9 L80.3,20.9 L83.3,21.4 L86.1,21.2 L88.8,20.4 L91.5,18.9 L94.2,16.9 L97.0,14.5 L100.0,12.0 L103.2,9.6 L106.5,7.5 L109.9,6.0 L113.3,5.3 L116.7,5.5 L119.9,6.5 L122.9,8.3 L125.6,10.9 L128.0,14.0 L130.1,17.3 L132.0,20.7 L133.9,23.9 L135.7,26.7 L137.7,29.0 L140.0,30.7 L142.6,31.8 L145.6,32.4 L149.0,32.6 L152.7,32.6 L156.6,32.6 L160.5,32.8 L164.4,33.3 L168.0,34.4 L171.1,36.0 L173.5,38.3 L175.3,41.1 L176.4,44.5 L176.9,48.2 L176.7,52.1 L176.2,56.0 L175.5,59.8 L174.9,63.5 L174.5,66.8 L174.5,69.9 L175.2,72.6 L176.5,75.2 L178.4,77.5 L180.8,79.8 L183.7,82.2 L186.7,84.7 L189.6,87.4 L192.2,90.3 L194.2,93.4 L195.6,96.7Z"/></defs>
+</svg>
+<main class="page" id="page">
+  <svg class="deco" viewBox="0 0 200 200" style="left:-70px;top:-120px;width:210px;height:210px;opacity:.5" aria-hidden="true"><use class="spin" href="#cookie9"/></svg>
+  <svg class="deco" viewBox="0 0 200 200" style="right:-60px;top:-120px;width:200px;height:200px;opacity:.35" aria-hidden="true"><use class="spin" href="#cookie9" style="fill:var(--tertiary-container)"/></svg>
+
+  <header class="head">
+    <h1><em>DFT &amp; FFT:</em> Entendiendo el Dominio de la Frecuencia</h1>
+  </header>
+
+  <div class="cols">
+    <!-- Izquierda -->
+    <div class="col">
+      <section class="card c1 grow">
+        <h2><small>01 · La idea</small>¿Qué es el dominio de la frecuencia?</h2>
+        <p class="muted">Toda señal puede verse como una suma de senoidales. La transformada de Fourier pasa de <b style="color:var(--on-surface)">amplitud vs. tiempo</b> a <b style="color:var(--on-surface)">amplitud vs. frecuencia</b>.</p>
+        <div class="slot" style="flex:1;min-height:0"></div>
+        <div class="domains"><span class="pill p-pri">Dominio del tiempo</span><i class="arrow"></i><span class="pill p-ter">Dominio de la frecuencia</span></div>
+      </section>
+      <section class="card" style="height:212px;flex:none">
+        <h2><small>02 · Dónde se usa</small>Aplicaciones en ingeniería</h2>
+        <div class="apps">
+          <div class="app"><div class="slot"></div>Procesamiento de audio</div>
+          <div class="app"><div class="slot"></div>Telecomunicaciones</div>
+          <div class="app"><div class="slot"></div>Análisis de vibraciones</div>
+        </div>
+      </section>
+    </div>
+
+    <!-- Centro -->
+    <div class="col">
+      <section class="card c3" style="flex:none">
+        <h2><small>03 · Discrete Fourier Transform</small>Fundamentos de la DFT</h2>
+        <div class="formula" aria-label="X de k igual a la suma de n igual a 0 hasta N menos 1 de x de n por e a la menos j 2 pi k n entre N">
+          <span><i>X</i>[<i>k</i>] =</span>
+          <span class="sum"><span>N−1</span><b>Σ</b><span>n=0</span></span>
+          <span><i>x</i>[<i>n</i>] · <i>e</i><sup>−<i>j</i>2π<i>kn</i>/<i>N</i></sup></span>
+          <span class="kk">para <i>k</i> = 0 … <i>N</i>−1</span>
+        </div>
+        <div class="slot" style="height:108px"></div>
+        <p class="fnote">Muestreo de señales continuas para su análisis digital.</p>
+      </section>
+      <section class="card c4 grow">
+        <h2><small>04 · Fast Fourier Transform</small>FFT: la revolución del cálculo</h2>
+        <p class="muted">El algoritmo eficiente que acelera la DFT. Da <b style="color:var(--on-surface)">el mismo resultado</b>, separando muestras pares (<i>E</i>) e impares (<i>O</i>) de forma recursiva: Cooley-Tukey radix-2.</p>
+        <div class="row" style="flex:1">
+          <div class="slot" style="flex:1"></div>
+          <div style="display:flex;flex-direction:column;justify-content:center;gap:10px;width:262px">
+            <div class="formula sm" aria-label="X de k igual a E de k más e a la menos j 2 pi k entre N por O de k">
+              <span><i>X</i>[<i>k</i>] = <i>E</i>[<i>k</i>] + <i>e</i><sup>−<i>j</i>2π<i>k</i>/<i>N</i></sup>·<i>O</i>[<i>k</i>]</span>
+            </div>
+            <div style="display:flex;align-items:center;gap:10px">
+              <div class="cookie-num"><svg viewBox="0 0 200 200" aria-hidden="true"><use href="#cookie9"/></svg><b>Divide y<br>vencerás</b></div>
+              <p class="fnote" style="text-align:left">Optimiza el cálculo: de <b style="color:var(--on-surface)">N²</b> a <b style="color:var(--on-surface)">N log N</b>.</p>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- Derecha -->
+    <div class="col">
+      <section class="card grow">
+        <h2><small>05 · Comparación</small>DFT vs. FFT: diferencias clave</h2>
+        <div class="vs">
+          <span></span><span class="h d">DFT</span><span class="h f">FFT</span>
+          <span></span><span class="slot"></span><span class="slot"></span>
+          <span class="k">Cálculo</span><span class="v">Lento, cálculo directo</span><span class="v">Rápido, algoritmo optimizado</span>
+          <span class="k">Complejidad</span><span class="v big d-c">O(N²)</span><span class="v big f-c">O(N log N)</span>
+          <span class="k">Con N = 1024</span><span class="v">~1 millón de operaciones</span><span class="v">~10 mil operaciones</span>
+        </div>
+      </section>
+      <section class="card c6" style="height:232px;flex:none">
+        <h2><small>06 · En la práctica</small>Ejemplos prácticos de ingeniería</h2>
+        <div class="ex">
+          <div class="slot"></div>
+          <div class="mid"><span class="kicker" style="color:var(--on-surface-variant)">Señal con ruido</span><span class="pill">DFT / FFT</span><span class="kicker" style="color:var(--on-surface-variant)">Espectro limpio</span></div>
+          <div class="slot"></div>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <!-- Banda inferior -->
+  <section class="band" aria-label="Implementación práctica y desarrollo de software">
+    <div class="ttl"><span class="kicker">07 · Del papel al código</span><h2>Implementación práctica y desarrollo de software</h2></div>
+    <div class="blk"><div class="slot"></div><div><h3>Desarrollo de software</h3><ul><li>Algoritmos desarrollados por el equipo.</li></ul><div class="chips"><span>Python / NumPy</span><span>MATLAB</span></div></div></div>
+    <div class="blk"><div class="slot"></div><div><h3>Verificación de resultados</h3><ul><li>Salida de la DFT/FFT contra datos de referencia.</li><li>Pruebas unitarias para garantizar la precisión.</li></ul></div></div>
+    <div class="blk"><div class="slot"></div><div><h3>Integración y documentación</h3><ul><li>Flujo colaborativo con Git y SCRUM.</li><li>Documentación del código y la metodología.</li></ul></div></div>
+    <div class="blk"><div class="slot"></div><div><h3>Optimización y despliegue</h3><ul><li>Código optimizado para tiempo real.</li><li>Despliegue como microservicio o módulo.</li></ul></div></div>
+  </section>
+</main>
+<script>
+// Escala el lienzo 16:9 para caber en la ventana (no aplica al imprimir)
+(function () {
+  var page = document.getElementById('page');
+  function fit() {
+    var s = Math.min((innerWidth - 32) / 1600, (innerHeight - 32) / 900);
+    page.style.transform = 'scale(' + Math.max(s, 0.05) + ')';
+  }
+  addEventListener('resize', fit); fit();
+  // Autoprueba: marca si algo (fuera de la decoración) se sale del lienzo o de su tarjeta
+  addEventListener('load', function () {
+    var r = page.getBoundingClientRect(), bad = [];
+    page.querySelectorAll(':scope > :not(.deco), :scope > :not(.deco) *').forEach(function (el) {
+      var b = el.getBoundingClientRect();
+      if (b.width && (b.bottom > r.bottom + 0.5 || b.right > r.right + 0.5 || b.left < r.left - 0.5 || b.top < r.top - 0.5)) bad.push(el.tagName);
+    });
+    page.querySelectorAll('.card, .band, .blk').forEach(function (c) {
+      if (c.scrollHeight > c.clientHeight + 1 || c.scrollWidth > c.clientWidth + 1) bad.push('desborda:' + (c.querySelector('h2,h3') || c).textContent.slice(0, 24));
+    });
+    page.querySelectorAll('.slot').forEach(function (sl) {
+      var b = sl.getBoundingClientRect();
+      if (b.width < 40 || b.height < 40) bad.push('slot-pequeño');
+      sl.dataset.size = Math.round(b.width / (r.width / 1600)) + 'x' + Math.round(b.height / (r.height / 900));
+    });
+    document.documentElement.setAttribute('data-fit', bad.length ? 'overflow:' + bad.slice(0, 6).join(',') : 'ok');
+    document.documentElement.setAttribute('data-slots', [].map.call(page.querySelectorAll('.slot'), function (s) { return s.dataset.size; }).join(' '));
+  });
+})();
+</script>
+</body>
+</html>

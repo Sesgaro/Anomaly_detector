@@ -18,7 +18,7 @@ están en [docs/display.md](../docs/display.md).
 - **Umbrales**: deslizadores con botones -/+ para los 6 umbrales. **Enviar**
   los manda a la H745; la pantalla muestra "Umbrales aplicados" cuando la H745
   los devuelve confirmados.
-- **Enfoque**: arreglo de 2 o 4 micrófonos, punto de enfoque fijo y apertura del arco
+- **Enfoque**: arreglo de 4 micrófonos (0–360°), punto de enfoque fijo y apertura del arco
   y ángulo de enfoque, brillo, calibración del táctil y diagnóstico (controlador
   del LCD, tramas recibidas y errores).
 
@@ -115,7 +115,7 @@ CRC-16/CCITT` a 115200 8N1:
 |---|---|---|
 | `0x01` STATUS | H745 → pantalla | nivel, banderas, DOA, error AE, vibración, corrientes, voltaje del motor, uptime |
 | `0x02` THRESHOLDS | ambos | umbrales de AE, vibración y corriente (la H745 confirma devolviéndolos) |
-| `0x03` CONFIG | ambos | número de micrófonos, modo DOA, ángulo de enfoque |
+| `0x03` CONFIG | ambos | ángulo de enfoque y apertura del arco |
 | `0x04` ACK_ALARM | pantalla → H745 | alarma reconocida |
 | `0x05` REQ_PARAMS | pantalla → H745 | pide umbrales y configuración (se repite cada 2 s hasta recibirlos) |
 | `0x10` FW_BEGIN | PC/H745 → pantalla | tamaño y CRC32 del firmware nuevo |

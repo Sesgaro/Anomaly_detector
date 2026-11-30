@@ -1,0 +1,8 @@
+(footprint "LED3" (version 20240108) (generator "pcbnew") (generator_version "8.0") (layer "F.Cu")
+  (property "Reference" "REF**" (at 0 0 0) (layer "F.Fab") (hide yes) (uuid "442b55e3-9d49-5d09-96a2-d04c8bccc3ae") (effects (font (size 1 1) (thickness 0.15))))
+  (property "Value" "LED3" (at 0 1.5 0) (layer "F.Fab") (hide yes) (uuid "087bd385-372d-5fd9-b2f9-fe7a1732fa8f") (effects (font (size 1 1) (thickness 0.15))))
+  (attr through_hole)
+  (fp_circle (center 1.27 0) (end 3.87 0) (stroke (width 0.15) (type solid)) (fill none) (layer "F.SilkS") (uuid "789fa75c-d559-50bd-964c-b1e5fed5c288"))
+  (pad "1" thru_hole rect (at 0 0) (size 1.8 1.8) (drill 0.9) (layers "*.Cu" "*.Mask") (uuid "b8747711-c41c-508e-8e13-b0c643071e2f"))
+  (pad "2" thru_hole circle (at 2.54 0) (size 1.8 1.8) (drill 0.9) (layers "*.Cu" "*.Mask") (uuid "81a2b057-6cde-53ea-bc47-762b91c759b8"))
+)

@@ -1,6 +1,4 @@
-/*
- * Tema Material 3 (Expressive), modo oscuro, paleta Monet a partir de un azul.
- */
+/* Tema Material 3 Expressive, oscuro, a partir de un azul */
 #ifndef THEME_H
 #define THEME_H
 

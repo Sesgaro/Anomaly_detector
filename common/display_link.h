@@ -1,15 +1,6 @@
-/*
- * Protocolo UART entre la STM32H745 (M4) y la pantalla BTT TFT35 B1.
- *
- * Trama:  SOF | tipo | len | payload[len] | crc16 (LSB, MSB)
- *   - SOF   = 0xA5
- *   - crc16 = CRC-16/CCITT-FALSE (poly 0x1021, init 0xFFFF) sobre tipo, len
- *             y payload.
- *   - Todos los campos multibyte van en little-endian.
- *
- * Este archivo lo comparten el firmware de la pantalla y el de la STM32H745;
- * pc/display_sim/sim.py implementa lo mismo en Python.
- */
+/* Protocolo UART H745 (M4) <-> pantalla TFT35, compartido por los dos firmwares.
+ * Trama: 0xA5 | tipo | len | payload | crc16 (CCITT-FALSE sobre tipo, len y
+ * payload; LSB primero). Todo en little-endian. */
 #ifndef DISPLAY_LINK_H
 #define DISPLAY_LINK_H
 
@@ -81,17 +72,19 @@ enum {
 /* Bits de dl_status_t.flags */
 #define DL_FLAG_DETECTOR_OK  (1u << 0) /* M7 vivo (heartbeat)          */
 #define DL_FLAG_ETH_LINK     (1u << 1) /* enlace Ethernet con la PC    */
-#define DL_FLAG_FOUR_MICS    (1u << 2) /* arreglo de 4 micrófonos      */
+#define DL_FLAG_AUDIO_OK     (1u << 2) /* audio_score_m es real        */
 #define DL_FLAG_DOA_VALID    (1u << 3) /* hay una fuente detectada     */
 #define DL_FLAG_INA_CRITICAL (1u << 4) /* pin CRITICAL del INA3221     */
+#define DL_FLAG_VIB_OK       (1u << 5) /* vib_rms_mg es real           */
+#define DL_FLAG_INA_OK       (1u << 6) /* corrientes y voltaje reales  */
 
 /* Canal del INA3221 (0 = CH1 ... 2 = CH3) que mide el motor */
-#define DL_MOTOR_CH 2
+#define DL_MOTOR_CH 0
 
 typedef struct __attribute__((packed)) {
     uint8_t  level;            /* DL_LEVEL_*                                   */
     uint8_t  flags;            /* DL_FLAG_*                                    */
-    int16_t  doa_ddeg;         /* ángulo DOA en décimas de grado (ver abajo)   */
+    int16_t  doa_ddeg;         /* décimas de grado                             */
     uint16_t audio_score_m;    /* error de reconstrucción ×1000                */
     uint16_t vib_rms_mg;       /* vibración RMS en mg                          */
     int16_t  current_ma[3];    /* corriente de los 3 canales del INA3221 (mA)  */
@@ -108,21 +101,13 @@ typedef struct __attribute__((packed)) {
     uint16_t current_crit_ma;  /* límite CRITICAL del INA3221 (por muestra)  */
 } dl_thresholds_t;
 
-/* Ángulos (DOA y enfoque), en décimas de grado, con la misma referencia en
- * ambos arreglos: 0° a la izquierda, 90° al frente, 180° a la derecha y
- * 270° atrás (sentido horario visto desde arriba).
- *   2 micrófonos: 0–1800   (semiplano frontal)
- *   4 micrófonos: 0–3599   (vuelta completa)
- *
- * El arreglo siempre escucha un punto fijo: el beamforming se enfoca en
- * focus y solo se considera el sonido dentro del arco de apertura
- * [focus - apertura/2, focus + apertura/2]. */
+/* Ángulos en décimas de grado, 0–3599: 0° izquierda, 90° frente, 180° derecha,
+ * 270° atrás. Solo pasa el arco focus ± apertura/2. */
 #define DL_APERTURE_MIN_DEG   5
 #define DL_APERTURE_MAX_DEG 180
 
 typedef struct __attribute__((packed)) {
-    uint8_t  n_mics;           /* 2 o 4                                      */
-    uint8_t  reserved;
+    uint8_t  reserved[2];
     int16_t  focus_ddeg;       /* ángulo de enfoque en décimas de grado      */
     uint16_t aperture_ddeg;    /* ancho total del arco, en décimas de grado  */
 } dl_config_t;

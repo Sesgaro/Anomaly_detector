@@ -1,0 +1,8 @@
+(footprint "IND10" (version 20240108) (generator "pcbnew") (generator_version "8.0") (layer "F.Cu")
+  (property "Reference" "REF**" (at 0 0 0) (layer "F.Fab") (hide yes) (uuid "96d83fab-1287-59bd-83d6-d0689f14b915") (effects (font (size 1 1) (thickness 0.15))))
+  (property "Value" "IND10" (at 0 1.5 0) (layer "F.Fab") (hide yes) (uuid "74fe7989-696c-5b4a-9d56-8cfe252191d0") (effects (font (size 1 1) (thickness 0.15))))
+  (attr through_hole)
+  (fp_circle (center 2.5 0) (end 7.5 0) (stroke (width 0.15) (type solid)) (fill none) (layer "F.SilkS") (uuid "8bd8b6f4-6348-5dfc-8e98-8ad60fe18497"))
+  (pad "1" thru_hole rect (at 0 0) (size 2.2 2.2) (drill 1.1) (layers "*.Cu" "*.Mask") (uuid "877a6eef-2313-56e9-bd68-c3746239ed05"))
+  (pad "2" thru_hole circle (at 5 0) (size 2.2 2.2) (drill 1.1) (layers "*.Cu" "*.Mask") (uuid "3b876225-df0b-52cb-ae49-8e19b362309d"))
+)

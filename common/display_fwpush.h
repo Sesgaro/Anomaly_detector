@@ -1,14 +1,5 @@
-/*
- * Envío del firmware de la pantalla desde la STM32H745 por el UART del
- * enlace (protocolo de display_link.h).
- *
- * Al arrancar pregunta a la pantalla qué firmware tiene (FW_INFO). Si el CRC
- * no coincide con la imagen incrustada (o la pantalla no responde a FW_INFO,
- * como la versión 0.1), se la manda con FW_BEGIN / FW_DATA / FW_END.
- *
- * Es código portable: no usa HAL. El firmware de la H745 le da las funciones
- * para enviar bytes y la hora en ms, y le pasa las tramas recibidas.
- */
+/* Actualiza la pantalla por el UART del enlace: pregunta FW_INFO y, si el CRC
+ * no coincide con la imagen incrustada, la manda (FW_BEGIN/DATA/END). Sin HAL. */
 #ifndef DISPLAY_FWPUSH_H
 #define DISPLAY_FWPUSH_H
 

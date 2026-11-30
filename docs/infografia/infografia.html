@@ -1,0 +1,311 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RAY-MOD</title>
+<meta name="description" content="Infografía de una página (carta, modo oscuro) del detector de anomalías RAY-MOD sobre la NUCLEO-H745ZI-Q.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Roboto+Flex:opsz,wght@8..144,400..900&family=Roboto+Mono:wght@500;700&display=swap" rel="stylesheet">
+<style>
+/* Paleta oscura de la pantalla (display/src/theme.h). Roles marcados "derivado" no están en theme.h. */
+:root {
+  --primary:#A8C8FF; --on-primary:#0A305F; --primary-container:#284777; --on-primary-container:#D6E3FF;
+  --secondary:#BEC6DC; /* derivado */ --secondary-container:#3E4759; --on-secondary-container:#DAE2F9;
+  --tertiary:#DCBCE0; --on-tertiary:#3F2844; /* derivado */
+  --tertiary-container:#573E5C; --on-tertiary-container:#FAD8FD; /* derivados */
+  --surface:#111318; --surface-container-lowest:#0C0E13; /* derivado */
+  --surface-container-low:#191C20; --surface-container:#1D2024; --surface-container-high:#282A2F; --surface-container-highest:#33353A;
+  --on-surface:#E2E2E9; --on-surface-variant:#C4C6D0; --outline:#8E9099; --outline-variant:#44474E;
+  /* Estados de la UI */
+  --normal:#A8C8FF; --normal-c:#284777; --on-normal-c:#D6E3FF;
+  --warn:#F5BF48; --warn-c:#5B4300; --on-warn-c:#FFDF9E;
+  --anom:#FFB783; --anom-c:#6E3900; --on-anom-c:#FFDCC4;
+  --fail:#FFB4AB; --fail-c:#93000A; --on-fail-c:#FFDAD6;
+  color-scheme: dark;
+}
+@page { size: letter portrait; margin: 0; }
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body { background: var(--surface-container-lowest); overflow: hidden; display: grid; place-items: center;
+  font-family: "Roboto Flex", system-ui, sans-serif; color: var(--on-surface);
+  -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+/* 816 x 1056 px = 8.5 x 11 in a 96 ppp */
+.page { position: relative; width: 816px; height: 1056px; flex: none; overflow: hidden; background: var(--surface);
+  padding: 22px 24px 14px; display: flex; flex-direction: column; gap: 12px;
+  font-size: 12px; line-height: 16px; letter-spacing: .2px; transform-origin: center center; }
+@media print {
+  html, body { height: auto; overflow: visible; display: block; background: var(--surface); }
+  .page { transform: none !important; }
+}
+h1, h2, h3, p { margin: 0; letter-spacing: 0; }
+.mono { font-family: "Roboto Mono", ui-monospace, monospace; letter-spacing: 0; }
+.kicker { font-size: 11px; line-height: 14px; font-weight: 800; letter-spacing: .7px; text-transform: uppercase; color: var(--primary); }
+.muted { color: var(--on-surface-variant); }
+.pill { border-radius: 999px; }
+
+/* Decoración */
+.blob-bg { position: absolute; pointer-events: none; }
+.blob-bg use { fill: var(--primary-container); }
+
+/* Encabezado */
+.head { position: relative; display: grid; grid-template-columns: 1fr 300px; gap: 16px; align-items: end; min-height: 128px; }
+.head h1 { font-weight: 850; font-stretch: 112%; }
+.head h1 .l1 { display: block; font-size: 34px; line-height: 38px; color: var(--on-surface); }
+.head h1 .l2 { display: block; font-size: 76px; line-height: 76px; color: var(--primary); letter-spacing: -1px; }
+.lede { position: relative; background: var(--secondary-container); color: var(--on-secondary-container);
+  border-radius: 40px 40px 40px 8px; padding: 14px 18px; font-size: 13px; line-height: 18px; }
+.lede b { color: #FFFFFF; }
+
+/* Sistema */
+.sys { position: relative; height: 362px; }
+.sys > svg.wires { position: absolute; inset: 0; width: 768px; height: 362px; }
+.wires path, .wires line { fill: none; stroke: var(--outline); stroke-width: 2; }
+.wires .lbl { fill: var(--on-surface-variant); font: 700 10.5px "Roboto Flex", sans-serif; letter-spacing: .3px; }
+.node { position: absolute; }
+.board { left: 204px; top: 0; width: 364px; height: 362px; background: var(--surface-container-high);
+  border-radius: 48px 48px 48px 48px; padding: 12px 14px; }
+.board .bt { display: flex; justify-content: space-between; align-items: baseline; padding: 0 6px; }
+.board .bt b { font-size: 15px; font-weight: 800; }
+.core { position: absolute; top: 40px; width: 162px; height: 246px; padding: 12px; }
+.core.m7 { left: 14px; background: var(--primary-container); color: var(--on-primary-container); border-radius: 32px 12px 12px 32px; }
+.core.m4 { left: 188px; background: var(--secondary-container); color: var(--on-secondary-container); border-radius: 12px 32px 32px 12px; }
+.core .hz { font-size: 28px; line-height: 32px; font-weight: 850; margin: 2px 0 2px; }
+.core .os { display: inline-block; font-size: 10.5px; font-weight: 800; padding: 1px 8px; border-radius: 999px; margin-bottom: 8px; }
+.m7 .os { background: var(--primary); color: var(--on-primary); }
+.m4 .os { background: var(--secondary); color: #283141; }
+.core ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: 11.5px; line-height: 15px; }
+.m7 li { padding-left: 12px; position: relative; }
+.m7 li::before { content: ""; position: absolute; left: 0; top: 6px; width: 6px; height: 6px; border-radius: 2px; background: var(--primary); transform: rotate(45deg); }
+.m4 li { background: var(--surface-container-high); color: var(--on-surface); border-radius: 999px; padding: 2px 8px; font-size: 10.5px; line-height: 15px; }
+.m4 li b { font-family: "Roboto Mono", monospace; color: var(--primary); font-weight: 700; }
+.ipc { position: absolute; left: 14px; top: 294px; width: 336px; height: 56px; border-radius: 999px; background: var(--tertiary-container); color: var(--on-tertiary-container);
+  display: flex; align-items: center; gap: 10px; padding: 0 16px 0 18px; }
+.ipc .t { font-size: 11px; line-height: 14px; }
+.ipc .t b { display: block; font-size: 12.5px; color: var(--tertiary); white-space: nowrap; }
+.ipc .addr { margin-left: auto; display: grid; gap: 2px; font-size: 10px; line-height: 13px; text-align: right; white-space: nowrap; }
+.periph { width: 172px; min-height: 52px; padding: 7px 12px 7px 50px; background: var(--surface-container); border-radius: 999px; }
+.periph b { display: block; font-size: 13px; line-height: 17px; font-weight: 800; }
+.periph span { display: block; font-size: 10.5px; line-height: 13px; color: var(--on-surface-variant); }
+.periph i { position: absolute; left: 8px; top: 50%; margin-top: -17px; width: 34px; height: 34px; border-radius: 999px; display: grid; place-items: center; background: var(--primary); color: var(--on-primary); }
+.periph.s i { background: var(--tertiary); color: var(--on-tertiary); border-radius: 12px; }
+.periph i svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.mics { left: 0; top: 0; width: 176px; text-align: center; }
+.mics svg { width: 150px; height: 150px; display: block; margin: 0 auto; }
+.mics .cap b { display: block; font-size: 15px; font-weight: 800; }
+.motor { left: 0; top: 286px; width: 176px; height: 76px; background: var(--surface-container); border-radius: 12px 40px 40px 40px; padding: 10px 14px; }
+.motor b { display: block; font-size: 15px; font-weight: 800; color: var(--tertiary); }
+.motor span { font-size: 10.5px; line-height: 13px; color: var(--on-surface-variant); }
+
+/* Flujo */
+.flow { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 8px 12px; }
+.band { grid-column: 1 / -1; }
+.band { background: var(--surface-container-low); border-radius: 999px; padding: 10px 18px 10px 14px; display: flex; align-items: center; gap: 4px; position: relative; }
+.stp { flex: 1; display: flex; align-items: center; gap: 7px; min-width: 0; }
+.stp .n { flex: none; width: 34px; height: 34px; display: grid; place-items: center; font-weight: 850; font-size: 14px; }
+.stp .n svg { position: absolute; }
+.stp:nth-child(odd) .n { border-radius: 999px; background: var(--primary); color: var(--on-primary); }
+.stp:nth-child(even) .n { border-radius: 11px; background: var(--primary-container); color: var(--on-primary-container); }
+.stp.ae .n { border-radius: 10px 999px 999px 999px; background: var(--tertiary); color: var(--on-tertiary); }
+.stp b { display: block; font-size: 12.5px; line-height: 15px; font-weight: 800; }
+.stp span { display: block; font-size: 10px; line-height: 12px; color: var(--on-surface-variant); }
+.chev { flex: none; width: 10px; height: 14px; background: var(--outline); clip-path: polygon(0 0, 100% 50%, 0 100%); margin: 0 3px; }
+.levels { background: var(--surface-container-high); border-radius: 40px 16px 40px 16px; padding: 10px 16px; display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; align-items: center; }
+.levels .lv { grid-column: 2; grid-row: 1; }
+.levels h3 { font-size: 16px; line-height: 20px; font-weight: 850; }
+.lv { display: flex; gap: 4px; flex-wrap: nowrap; }
+.lv span { display: flex; align-items: center; gap: 5px; border-radius: 999px; padding: 3px 9px 3px 7px; font-size: 11px; font-weight: 750; white-space: nowrap; }
+.lv span::before { content: ""; width: 8px; height: 8px; border-radius: 999px; background: currentColor; flex: none; }
+.lv .a { background: var(--normal-c); color: var(--on-normal-c); } .lv .a::before { background: var(--normal); }
+.lv .b { background: var(--warn-c); color: var(--on-warn-c); } .lv .b::before { background: var(--warn); }
+.lv .c { background: var(--anom-c); color: var(--on-anom-c); } .lv .c::before { background: var(--anom); }
+.lv .d { background: var(--fail-c); color: var(--on-fail-c); } .lv .d::before { background: var(--fail); }
+.eval { border: 1.5px dashed var(--tertiary); color: var(--tertiary); border-radius: 10px; padding: 3px 8px; font-size: 11px; font-weight: 800; text-align: center; }
+.outs { font-size: 11px; line-height: 14px; color: var(--on-surface-variant); }
+.outs b { color: var(--on-surface); }
+.sub { display: flex; flex-direction: column; gap: 6px; justify-content: center; }
+.sub .sens { background: var(--surface-container); border-radius: 999px; padding: 8px 16px; display: flex; flex-direction: column; }
+.sub .sens b { font-size: 12px; } .sub .sens span { font-size: 10.5px; color: var(--on-surface-variant); }
+.sub .to { padding-left: 16px; font-size: 10.5px; font-weight: 800; color: var(--on-surface-variant); display: flex; align-items: center; gap: 6px; }
+
+/* Parte inferior */
+.bottom { display: grid; grid-template-columns: 312px 1fr; gap: 14px; flex: 1; min-height: 0; }
+.angles { position: relative; }
+.angles svg { width: 312px; height: 312px; display: block; }
+.side { display: flex; flex-direction: column; gap: 10px; min-height: 0; }
+.what { background: var(--surface-container); border-radius: 16px 40px 40px 40px; padding: 14px 18px; }
+.what h2, .side h2 { font-size: 20px; line-height: 24px; font-weight: 850; margin-bottom: 4px; }
+.what p { color: var(--on-surface-variant); font-size: 12px; line-height: 17px; }
+.nums { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.num { background: var(--surface-container-low); border-radius: 24px; padding: 8px 12px; }
+.num:nth-child(2) { border-radius: 999px; } .num:nth-child(4) { border-radius: 8px 24px 24px 24px; } .num:nth-child(6) { border-radius: 24px 24px 8px 24px; }
+.num b { display: block; font-size: 22px; line-height: 26px; font-weight: 850; color: var(--primary); }
+.num:nth-child(3n+2) b { color: var(--tertiary); }
+.num span { font-size: 10.5px; line-height: 13px; color: var(--on-surface-variant); }
+.leg { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.leg span { display: inline-flex; align-items: center; gap: 6px; background: var(--surface-container); border-radius: 999px; padding: 3px 10px 3px 3px; font-size: 11px; font-weight: 600; }
+.leg i { font-style: normal; width: 20px; height: 20px; border-radius: 999px; display: grid; place-items: center; background: var(--tertiary); color: var(--on-tertiary); font-weight: 850; font-size: 11px; }
+footer { display: flex; justify-content: space-between; font-size: 10.5px; line-height: 12px; color: var(--on-surface-variant); }
+
+@media screen and (prefers-reduced-motion: no-preference) {
+  .spin { animation: spin 50s linear infinite; transform-origin: 100px 100px; }
+  .ring { animation: pulse 2.6s ease-in-out infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @keyframes pulse { 0%,100% { opacity: .35; } 50% { opacity: .9; } }
+}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs><path id="cookie9" d="M196.0,100.0 L195.6,103.3 L194.2,106.6 L192.2,109.7 L189.6,112.6 L186.7,115.3 L183.7,117.8 L180.8,120.2 L178.4,122.5 L176.5,124.8 L175.2,127.4 L174.5,130.1 L174.5,133.2 L174.9,136.5 L175.5,140.2 L176.2,144.0 L176.7,147.9 L176.9,151.8 L176.4,155.5 L175.3,158.9 L173.5,161.7 L171.1,164.0 L168.0,165.6 L164.4,166.7 L160.5,167.2 L156.6,167.4 L152.7,167.4 L149.0,167.4 L145.6,167.6 L142.6,168.2 L140.0,169.3 L137.7,171.0 L135.7,173.3 L133.9,176.1 L132.0,179.3 L130.1,182.7 L128.0,186.0 L125.6,189.1 L122.9,191.7 L119.9,193.5 L116.7,194.5 L113.3,194.7 L109.9,194.0 L106.5,192.5 L103.2,190.4 L100.0,188.0 L97.0,185.5 L94.2,183.1 L91.5,181.1 L88.8,179.6 L86.1,178.8 L83.3,178.6 L80.3,179.1 L77.0,180.1 L73.6,181.3 L69.9,182.7 L66.1,183.9 L62.3,184.7 L58.6,184.9 L55.1,184.4 L52.0,183.1 L49.3,181.1 L47.2,178.3 L45.5,175.0 L44.3,171.3 L43.4,167.4 L42.8,163.6 L42.1,159.9 L41.4,156.6 L40.3,153.8 L38.7,151.4 L36.7,149.5 L34.0,147.9 L30.9,146.6 L27.5,145.3 L23.8,144.0 L20.1,142.5 L16.7,140.6 L13.7,138.4 L11.4,135.8 L9.8,132.8 L9.1,129.5 L9.2,126.0 L10.1,122.4 L11.5,118.8 L13.3,115.3 L15.3,111.9 L17.2,108.7 L18.7,105.7 L19.7,102.8 L20.0,100.0 L19.7,97.2 L18.7,94.3 L17.2,91.3 L15.3,88.1 L13.3,84.7 L11.5,81.2 L10.1,77.6 L9.2,74.0 L9.1,70.5 L9.8,67.2 L11.4,64.2 L13.7,61.6 L16.7,59.4 L20.1,57.5 L23.8,56.0 L27.5,54.7 L30.9,53.4 L34.0,52.1 L36.7,50.5 L38.7,48.6 L40.3,46.2 L41.4,43.4 L42.1,40.1 L42.8,36.4 L43.4,32.6 L44.3,28.7 L45.5,25.0 L47.2,21.7 L49.3,18.9 L52.0,16.9 L55.1,15.6 L58.6,15.1 L62.3,15.3 L66.1,16.1 L69.9,17.3 L73.6,18.7 L77.0,19.9 L80.3,20.9 L83.3,21.4 L86.1,21.2 L88.8,20.4 L91.5,18.9 L94.2,16.9 L97.0,14.5 L100.0,12.0 L103.2,9.6 L106.5,7.5 L109.9,6.0 L113.3,5.3 L116.7,5.5 L119.9,6.5 L122.9,8.3 L125.6,10.9 L128.0,14.0 L130.1,17.3 L132.0,20.7 L133.9,23.9 L135.7,26.7 L137.7,29.0 L140.0,30.7 L142.6,31.8 L145.6,32.4 L149.0,32.6 L152.7,32.6 L156.6,32.6 L160.5,32.8 L164.4,33.3 L168.0,34.4 L171.1,36.0 L173.5,38.3 L175.3,41.1 L176.4,44.5 L176.9,48.2 L176.7,52.1 L176.2,56.0 L175.5,59.8 L174.9,63.5 L174.5,66.8 L174.5,69.9 L175.2,72.6 L176.5,75.2 L178.4,77.5 L180.8,79.8 L183.7,82.2 L186.7,84.7 L189.6,87.4 L192.2,90.3 L194.2,93.4 L195.6,96.7Z"/></defs>
+</svg>
+<main class="page" id="page">
+  <svg class="blob-bg" viewBox="0 0 200 200" style="right:-70px;top:-90px;width:300px;height:300px;opacity:.55" aria-hidden="true"><use class="spin" href="#cookie9"/></svg>
+
+  <header class="head">
+    <div>
+      <div class="kicker">Proyecto del Tec · sistemas embebidos</div>
+      <h1><span class="l1">Detector de Anomalías:</span><span class="l2">RAY-MOD</span></h1>
+    </div>
+    <p class="lede">Escucha un motor con <b>4 micrófonos</b>, ubica de dónde viene el sonido, filtra el resto y lo compara con un <b>autoencoder entrenado con sonido normal</b>. Suma <b>vibración</b> y <b>corriente</b> para dar niveles de alerta.</p>
+  </header>
+
+  <!-- Diagrama central del sistema -->
+  <section class="sys" aria-label="Arquitectura del sistema">
+    <svg class="wires" viewBox="0 0 768 362" aria-hidden="true">
+      <defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" fill="var(--outline)"/></marker></defs>
+      <path d="M178 92 H202" marker-end="url(#ah)"/>
+      <path d="M88 284 V222" stroke-dasharray="3 5" marker-end="url(#ah)"/><text class="lbl" x="96" y="258">sonido</text>
+      <path d="M570 78 H594" marker-end="url(#ah)"/>
+      <path d="M570 140 H594" marker-end="url(#ah)"/>
+      <path d="M594 202 H570" marker-end="url(#ah)"/>
+      <path d="M594 264 H570" marker-end="url(#ah)"/>
+    </svg>
+
+    <div class="node mics">
+      <svg viewBox="0 0 200 200" role="img" aria-label="4 micrófonos">
+        <use href="#cookie9" fill="var(--primary-container)"/>
+        <g fill="var(--primary)"><circle cx="72" cy="72" r="13"/><circle cx="128" cy="72" r="13"/><circle cx="128" cy="128" r="13"/><circle cx="72" cy="128" r="13"/></g>
+        <rect x="72" y="72" width="56" height="56" fill="none" stroke="var(--on-primary-container)" stroke-width="2" stroke-dasharray="4 4"/>
+        <text x="100" y="109" text-anchor="middle" font-size="30" font-weight="900" fill="var(--on-primary-container)" font-family="Roboto Flex, sans-serif">4</text>
+      </svg>
+      <div class="cap"><b>Micrófonos</b><span class="muted">cuadrado de 12 cm<br>SAI1 + DMA · 48 kHz</span></div>
+    </div>
+    <div class="node motor"><b>Motor</b><span>PID en caliente desde la PC para provocar fallas.</span></div>
+
+    <div class="node board">
+      <div class="bt"><b>NUCLEO-H745ZI-Q</b><span class="kicker" style="color:var(--on-surface-variant)">STM32H745</span></div>
+      <div class="core m7">
+        <div class="kicker" style="color:inherit">Cortex-M7 · audio</div>
+        <div class="hz">400 MHz</div>
+        <span class="os">sin RTOS</span>
+        <ul><li>Arranca y despierta al M4</li><li>Captura del audio</li><li>DOA, compuerta, beamforming</li><li>Autoencoder</li><li>CPU ~17 % con 4 mics</li></ul>
+      </div>
+      <div class="core m4">
+        <div class="kicker" style="color:inherit">Cortex-M4 · resto</div>
+        <div class="hz">200 MHz</div>
+        <span class="os">FreeRTOS</span>
+        <ul><li><b>supervisor</b> latido M7</li><li><b>sensores</b> I2C1</li><li><b>pantalla</b> USART2</li><li><b>scope</b> a la PC</li><li><b>log</b> USART3</li></ul>
+      </div>
+      <div class="ipc">
+        <div class="t"><b>Memoria compartida</b>SRAM4 · impar/par</div>
+        <div class="addr mono"><span>0x38000000 resultados·latido</span><span>+0x1000 IPC_SCOPE (1024)</span></div>
+      </div>
+    </div>
+
+    <div class="node periph" style="left:596px;top:52px"><i><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg></i><b>Pantalla TFT35</b><span>Estado, umbrales · USART2</span></div>
+    <div class="node periph" style="left:596px;top:114px"><i><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M2 20h20"/></svg></i><b>PC</b><span>Alertas por Ethernet · PID</span></div>
+    <div class="node periph s" style="left:596px;top:176px"><i><svg viewBox="0 0 24 24"><path d="M2 12h3l2-6 4 12 3-9 2 3h6"/></svg></i><b>MPU-9250</b><span>Vibración · I2C1</span></div>
+    <div class="node periph s" style="left:596px;top:238px"><i><svg viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg></i><b>INA3221</b><span>Corriente · I2C1</span></div>
+  </section>
+
+  <!-- Flujo de la señal -->
+  <section class="flow" aria-label="Flujo de la señal">
+    <div class="band">
+      <div class="stp"><div class="n">1</div><div><b>Captura</b><span>48 kHz · 32 ms</span></div></div><i class="chev"></i>
+      <div class="stp"><div class="n">2</div><div><b>DOA</b><span>¿de dónde viene?</span></div></div><i class="chev"></i>
+      <div class="stp"><div class="n">3</div><div><b>Compuerta</b><span>solo un ángulo</span></div></div><i class="chev"></i>
+      <div class="stp"><div class="n">4</div><div><b>Beamforming</b><span>delay-and-sum</span></div></div><i class="chev"></i>
+      <div class="stp ae"><div class="n">5</div><div><b>Autoencoder</b><span>score de audio</span></div></div>
+    </div>
+    <div class="sub">
+      <div class="sens"><b>+ Vibración y corriente</b><span>MPU-9250 · INA3221 en el M4</span></div>
+      <div class="to">se suman en los niveles <i class="chev"></i></div>
+    </div>
+      <div class="levels">
+      <h3>Niveles de alerta</h3>
+      <div class="lv"><span class="a">Normal</span><span class="b">Advertencia</span><span class="c">Anomalía</span><span class="d">Falla</span></div>
+      <div class="eval">En evaluación: Isolation Forest</div>
+      <div class="outs">Combina audio + vibración + corriente → <b>pantalla</b> y <b>PC</b></div>
+    </div>
+  </section>
+
+  <!-- Ángulos + qué es -->
+  <div class="bottom">
+    <section class="angles" aria-labelledby="ang-t">
+      <svg viewBox="0 0 360 360" role="img" aria-labelledby="ang-t">
+        <title id="ang-t">Ángulos vistos desde arriba: 0° izquierda, 90° frente, 180° derecha, 270° atrás; micrófonos 1 a 4 en un cuadrado de 12 cm</title>
+        <defs><marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" fill="var(--primary)"/></marker></defs>
+        <use href="#cookie9" fill="var(--surface-container-high)" transform="translate(20 20) scale(1.6)"/>
+        <circle class="ring" cx="180" cy="180" r="118" fill="none" stroke="var(--primary)" stroke-width="1.5" stroke-dasharray="5 6"/>
+        <path d="M70 150 A114 114 0 0 1 150 70" fill="none" stroke="var(--primary)" stroke-width="3" marker-end="url(#arr)"/>
+        <text x="94" y="98" fill="var(--primary)" font-size="13" font-weight="800" text-anchor="middle" transform="rotate(-45 94 98)">horario</text>
+        <rect x="124" y="124" width="112" height="112" rx="14" fill="var(--surface-container-highest)" stroke="var(--outline)" stroke-width="2"/>
+        <text x="180" y="116" fill="var(--on-surface-variant)" font-size="12" font-weight="700" text-anchor="middle">12 cm</text>
+        <g font-size="15" font-weight="900" text-anchor="middle" fill="var(--on-tertiary)">
+          <circle cx="124" cy="124" r="15" fill="var(--tertiary)"/><text x="124" y="129">1</text>
+          <circle cx="236" cy="124" r="15" fill="var(--tertiary)"/><text x="236" y="129">2</text>
+          <circle cx="236" cy="236" r="15" fill="var(--tertiary)"/><text x="236" y="241">3</text>
+          <circle cx="124" cy="236" r="15" fill="var(--tertiary)"/><text x="124" y="241">4</text>
+        </g>
+        <g font-weight="900" text-anchor="middle" fill="var(--on-surface)">
+          <text x="180" y="40" font-size="22">90°</text><text x="180" y="56" font-size="12" font-weight="700" fill="var(--on-surface-variant)">frente</text>
+          <text x="180" y="318" font-size="22">270°</text><text x="180" y="334" font-size="12" font-weight="700" fill="var(--on-surface-variant)">atrás</text>
+          <text x="40" y="180" font-size="22">0°</text><text x="40" y="196" font-size="12" font-weight="700" fill="var(--on-surface-variant)">izq.</text>
+          <text x="322" y="180" font-size="22">180°</text><text x="322" y="196" font-size="12" font-weight="700" fill="var(--on-surface-variant)">der.</text>
+        </g>
+        <circle cx="180" cy="180" r="5" fill="var(--primary)"/>
+      </svg>
+    </section>
+    <div class="side">
+      <div class="what">
+        <h2>Ángulos y micrófonos</h2>
+        <p>Vista desde arriba. Los ángulos crecen en sentido horario: <b style="color:var(--on-surface)">0° izquierda, 90° frente, 180° derecha, 270° atrás</b>. Con 4 micrófonos se cubre 0–360°.</p>
+        <div class="leg" style="margin-top:8px"><span><i>1</i>Adelante-izquierda</span><span><i>2</i>Adelante-derecha</span><span><i>4</i>Atrás-izquierda</span><span><i>3</i>Atrás-derecha</span></div>
+      </div>
+      <div class="nums">
+        <div class="num"><b>48 kHz</b><span>muestreo del audio</span></div>
+        <div class="num"><b>32 ms</b><span>por bloque</span></div>
+        <div class="num"><b>2048</b><span>puntos de FFT (DOA)</span></div>
+        <div class="num"><b>200–2500</b><span>Hz, banda del DOA</span></div>
+        <div class="num"><b>64</b><span>bandas log-mel</span></div>
+        <div class="num"><b>16 kHz</b><span>tras el diezmado</span></div>
+      </div>
+    </div>
+  </div>
+
+  <footer><span>RAY-MOD · Detector de anomalías</span><span>NUCLEO-H745ZI-Q · Cortex-M7 + M4</span></footer>
+</main>
+<script>
+// Escala la hoja carta para caber en la ventana (no aplica al imprimir)
+(function () {
+  var page = document.getElementById('page');
+  function fit() {
+    var s = Math.min((innerWidth - 32) / 816, (innerHeight - 32) / 1056);
+    page.style.transform = 'scale(' + Math.max(s, 0.1) + ')';
+  }
+  addEventListener('resize', fit); fit();
+  // Autoprueba: marca si algo (fuera de la decoración) se sale de la hoja
+  addEventListener('load', function () {
+    var r = page.getBoundingClientRect(), bad = [];
+    page.querySelectorAll(':scope > :not(.blob-bg), :scope > :not(.blob-bg) *').forEach(function (el) {
+      var b = el.getBoundingClientRect();
+      if (b.width && (b.bottom > r.bottom + 0.5 || b.right > r.right + 0.5 || b.left < r.left - 0.5 || b.top < r.top - 0.5)) bad.push(el.tagName + (el.className && el.className.baseVal === undefined ? '.' + el.className : ''));
+    });
+    document.documentElement.setAttribute('data-fit', bad.length ? 'overflow:' + bad.slice(0, 6).join(',') : 'ok');
+  });
+})();
+</script>
+</body>
+</html>

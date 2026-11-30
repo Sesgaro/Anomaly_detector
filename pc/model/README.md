@@ -33,7 +33,11 @@ GPU (RTX 4050, 6 GB).
 `data/normal/` (motor sano; `data/anomalia/` es opcional, solo para evaluar),
 calcula los umbrales y exporta a `models/` el `.tflite` (float32, el recomendado, e int8) y
 `autoencoder_params.h` (features, normalización y umbrales para el firmware).
-Sin datos, usa audio sintético de demostración.
+Sin audio en la carpeta elegida se detiene: solo entrena con grabaciones reales.
+
+Después, `python3 export_c.py` pasa el modelo float32 a C
+(`firmware/include/ae_model.h`): pesos, normalización y banco mel. Necesita
+`ai-edge-litert` y `librosa`, no TensorFlow.
 
 Con `DATASET = 'toycar'` entrena con ToyCar del DCASE 2020 Task 2 (el dataset
 del benchmark de anomalías de MLPerf Tiny), para probar el flujo con datos

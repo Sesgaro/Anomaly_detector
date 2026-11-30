@@ -1,164 +1,70 @@
-/*
- * STM32H745 (núcleo M7) — primera versión:
- *
- *  - Enlace con la pantalla por USART6 (PG14 = TX -> RX2 de la pantalla,
- *    PG9 = RX <- TX2 de la pantalla), 115200 8N1.
- *  - Al arrancar comprueba el firmware de la pantalla y, si no coincide con el
- *    incrustado, se lo manda (display_fwpush).
- *  - Después le envía datos simulados del detector a 10 Hz y atiende sus
- *    pedidos (umbrales, configuración, reconocimiento de alarma), para probar
- *    la interfaz mientras no estén los sensores.
- *
- * LEDs de la Nucleo: LD1 (verde) latido, LD2 (amarillo) actualizando la
- * pantalla, LD3 (rojo) falla de la actualización o sin respuesta de la
- * pantalla. Botón USER (B1): fuerza la actualización de la pantalla.
- *
- * Modo programador: si la H745 arranca con USER presionado, suelta su SWD
- * (PA13/PA14 en analógico) para que el ST-Link de la Nucleo programe la
- * pantalla por SWD (recuperación). LD3 parpadea mientras está en este modo.
- */
+/* M7: configura relojes, despierta al M4 y procesa el audio; publica en common/ipc.h */
 #include "stm32h7xx_hal.h"
-#include "display_link.h"
-#include "display_fwpush.h"
-#include "display_fw_info.h"
-#include "demo.h"
-#include "ina3221.h"
+#include "audio.h"
+#include "audio_dsp.h"
+#include "ae.h"
+#include "ipc.h"
 #include <string.h>
-#include <stdio.h>
-#include <stdarg.h>
 
-extern const uint8_t display_fw_image[];
+_Static_assert(IPC_BEAM_N == AU_BLOCK16, "el anillo del haz guarda un bloque de 16 kHz por ranura");
+_Static_assert(0x1000u + sizeof(ipc_scope_t) <= 0x6000u, "IPC_SCOPE pisa el anillo del haz");
+_Static_assert(0x6000u + sizeof(ipc_beam_t) <= 0x10000u, "el anillo del haz no cabe en SRAM4 (64 KB)");
 
-#define LD1_PORT GPIOB
-#define LD1_PIN  GPIO_PIN_0
-#define LD2_PORT GPIOE
-#define LD2_PIN  GPIO_PIN_1
-#define LD3_PORT GPIOB
-#define LD3_PIN  GPIO_PIN_14
-#define BTN_PORT GPIOC
-#define BTN_PIN  GPIO_PIN_13
+#define M4_STOP_TIMEOUT_MS 50u
 
-#define RX_BUF   512u
-
-static UART_HandleTypeDef huart6;
-static UART_HandleTypeDef huart3;    /* puerto virtual del ST-Link (log) */
-static volatile uint8_t  rx_buf[RX_BUF];
-static volatile uint16_t rx_head;
-static uint16_t rx_tail;
-
-static dl_parser_t parser;
-static fwpush_t    push;
-
-/* ------------------------------------------------------------- hardware */
-
-static void gpio_init(void)
+/* 400 MHz desde el HSI. Solo SMPS directo: otra alimentación bloquea la placa.
+ * AXI/AHB 200 MHz, APB 100 MHz, M4 a 200 MHz. */
+static bool clock_init(void)
 {
-    GPIO_InitTypeDef g = {0};
+    RCC_OscInitTypeDef o = {0};
+    RCC_ClkInitTypeDef c = {0};
+    RCC_PeriphCLKInitTypeDef p = {0};
 
-    __HAL_RCC_GPIOB_CLK_ENABLE();
-    __HAL_RCC_GPIOC_CLK_ENABLE();
-    __HAL_RCC_GPIOE_CLK_ENABLE();
-    __HAL_RCC_GPIOG_CLK_ENABLE();
+    if (HAL_PWREx_ConfigSupply(PWR_DIRECT_SMPS_SUPPLY) != HAL_OK)
+        return false;
+    __HAL_PWR_VOLTAGESCALING_CONFIG(PWR_REGULATOR_VOLTAGE_SCALE1);
+    while (!__HAL_PWR_GET_FLAG(PWR_FLAG_VOSRDY)) {}
 
-    g.Mode = GPIO_MODE_OUTPUT_PP;
-    g.Speed = GPIO_SPEED_FREQ_LOW;
-    g.Pin = LD1_PIN | LD3_PIN;
-    HAL_GPIO_Init(GPIOB, &g);
-    g.Pin = LD2_PIN;
-    HAL_GPIO_Init(GPIOE, &g);
+    o.OscillatorType = RCC_OSCILLATORTYPE_HSI;
+    o.HSIState = RCC_HSI_DIV1;
+    o.HSICalibrationValue = RCC_HSICALIBRATION_DEFAULT;
+    o.PLL.PLLState = RCC_PLL_ON;
+    o.PLL.PLLSource = RCC_PLLSOURCE_HSI;
+    o.PLL.PLLM = 4;                         /* 16 MHz */
+    o.PLL.PLLN = 50;                        /* VCO 800 MHz */
+    o.PLL.PLLP = 2;                         /* 400 MHz */
+    o.PLL.PLLQ = 4;
+    o.PLL.PLLR = 2;
+    o.PLL.PLLRGE = RCC_PLL1VCIRANGE_3;
+    o.PLL.PLLVCOSEL = RCC_PLL1VCOWIDE;
+    if (HAL_RCC_OscConfig(&o) != HAL_OK)
+        return false;
 
-    g.Mode = GPIO_MODE_INPUT;
-    g.Pull = GPIO_NOPULL;
-    g.Pin = BTN_PIN;
-    HAL_GPIO_Init(BTN_PORT, &g);
+    c.ClockType = RCC_CLOCKTYPE_SYSCLK | RCC_CLOCKTYPE_HCLK | RCC_CLOCKTYPE_D1PCLK1 |
+                  RCC_CLOCKTYPE_PCLK1 | RCC_CLOCKTYPE_PCLK2 | RCC_CLOCKTYPE_D3PCLK1;
+    c.SYSCLKSource = RCC_SYSCLKSOURCE_PLLCLK;
+    c.SYSCLKDivider = RCC_SYSCLK_DIV1;
+    c.AHBCLKDivider = RCC_HCLK_DIV2;
+    c.APB3CLKDivider = RCC_APB3_DIV2;
+    c.APB1CLKDivider = RCC_APB1_DIV2;
+    c.APB2CLKDivider = RCC_APB2_DIV2;
+    c.APB4CLKDivider = RCC_APB4_DIV2;
+    if (HAL_RCC_ClockConfig(&c, FLASH_LATENCY_2) != HAL_OK)
+        return false;
+
+    /* I2C1 en el HSI (temporización para 64 MHz) */
+    p.PeriphClockSelection = RCC_PERIPHCLK_I2C123;
+    p.I2c123ClockSelection = RCC_I2C123CLKSOURCE_HSI;
+    return HAL_RCCEx_PeriphCLKConfig(&p) == HAL_OK;
 }
 
-static void uart_init(void)
+static bool m4_stopped(uint32_t timeout_ms)
 {
-    GPIO_InitTypeDef g = {0};
-
-    __HAL_RCC_USART6_CLK_ENABLE();
-
-    g.Pin = GPIO_PIN_9 | GPIO_PIN_14;       /* PG9 RX, PG14 TX */
-    g.Mode = GPIO_MODE_AF_PP;
-    g.Pull = GPIO_PULLUP;
-    g.Speed = GPIO_SPEED_FREQ_MEDIUM;
-    g.Alternate = GPIO_AF7_USART6;
-    HAL_GPIO_Init(GPIOG, &g);
-
-    huart6.Instance = USART6;
-    huart6.Init.BaudRate = DL_BAUDRATE;
-    huart6.Init.WordLength = UART_WORDLENGTH_8B;
-    huart6.Init.StopBits = UART_STOPBITS_1;
-    huart6.Init.Parity = UART_PARITY_NONE;
-    huart6.Init.Mode = UART_MODE_TX_RX;
-    huart6.Init.HwFlowCtl = UART_HWCONTROL_NONE;
-    huart6.Init.OverSampling = UART_OVERSAMPLING_16;
-    HAL_UART_Init(&huart6);
-
-    __HAL_UART_ENABLE_IT(&huart6, UART_IT_RXNE);
-    HAL_NVIC_SetPriority(USART6_IRQn, 1, 0);
-    HAL_NVIC_EnableIRQ(USART6_IRQn);
-}
-
-/* Log por USART3 (PD8 TX / PD9 RX), que la Nucleo conecta al puerto
- * virtual del ST-Link: /dev/ttyACM0 en Linux, 115200 baud. */
-static void log_init(void)
-{
-    GPIO_InitTypeDef g = {0};
-
-    __HAL_RCC_GPIOD_CLK_ENABLE();
-    __HAL_RCC_USART3_CLK_ENABLE();
-    g.Pin = GPIO_PIN_8 | GPIO_PIN_9;
-    g.Mode = GPIO_MODE_AF_PP;
-    g.Pull = GPIO_PULLUP;
-    g.Speed = GPIO_SPEED_FREQ_LOW;
-    g.Alternate = GPIO_AF7_USART3;
-    HAL_GPIO_Init(GPIOD, &g);
-
-    huart3.Instance = USART3;
-    huart3.Init.BaudRate = 115200;
-    huart3.Init.WordLength = UART_WORDLENGTH_8B;
-    huart3.Init.StopBits = UART_STOPBITS_1;
-    huart3.Init.Parity = UART_PARITY_NONE;
-    huart3.Init.Mode = UART_MODE_TX;
-    huart3.Init.HwFlowCtl = UART_HWCONTROL_NONE;
-    huart3.Init.OverSampling = UART_OVERSAMPLING_16;
-    HAL_UART_Init(&huart3);
-}
-
-static void log_printf(const char *fmt, ...)
-{
-    char buf[128];
-    va_list ap;
-    va_start(ap, fmt);
-    int n = vsnprintf(buf, sizeof(buf), fmt, ap);
-    va_end(ap);
-    if (n > 0)
-        HAL_UART_Transmit(&huart3, (uint8_t *)buf, (uint16_t)(n < (int)sizeof(buf) ? n : (int)sizeof(buf) - 1), 50);
-}
-
-static const char *state_name(fwpush_state_t s)
-{
-    static const char *names[] = { "espera", "consultando", "borrando", "enviando",
-                                   "verificando", "reiniciando", "al dia", "fallo" };
-    return (unsigned)s < sizeof(names) / sizeof(names[0]) ? names[s] : "?";
-}
-
-void USART6_IRQHandler(void)
-{
-    uint32_t isr = USART6->ISR;
-
-    if (isr & (USART_ISR_ORE | USART_ISR_FE | USART_ISR_NE))
-        USART6->ICR = USART_ICR_ORECF | USART_ICR_FECF | USART_ICR_NECF;
-    if (isr & USART_ISR_RXNE_RXFNE) {
-        uint8_t b = (uint8_t)USART6->RDR;
-        uint16_t next = (uint16_t)((rx_head + 1u) % RX_BUF);
-        if (next != rx_tail) {
-            rx_buf[rx_head] = b;
-            rx_head = next;
-        }
-    }
+    uint32_t t0 = HAL_GetTick();
+    while (__HAL_RCC_GET_FLAG(RCC_FLAG_D2CKRDY) != RESET)
+        if (HAL_GetTick() - t0 >= timeout_ms)
+            return false;
+    return true;
 }
 
 void SysTick_Handler(void)
@@ -166,130 +72,107 @@ void SysTick_Handler(void)
     HAL_IncTick();
 }
 
-static void uart_send(const uint8_t *data, uint32_t len)
+/* Enfoque y apertura (del M4), con valores por defecto */
+static void read_config(float *focus, float *aperture)
 {
-    HAL_UART_Transmit(&huart6, (uint8_t *)data, (uint16_t)len, 50);
+    int f = IPC->focus_ddeg, a = IPC->aperture_ddeg;
+    *focus = (f >= 0 && f <= 3600) ? f / 10.0f : 90.0f;
+    *aperture = (a > 0 && a <= 3600) ? a / 10.0f : 60.0f;
 }
 
-void link_send(uint8_t type, const void *payload, uint8_t len)
+static void publish(const audio_block_t *b)
 {
-    uint8_t buf[DL_MAX_PAYLOAD + 5];
-    size_t n = dl_encode(type, payload, len, buf);
-    uart_send(buf, (uint32_t)n);
-}
-
-/* ------------------------------------------------------------- lazo */
-
-static void handle_frame(uint32_t now)
-{
-    if (fwpush_on_frame(&push, parser.type, parser.payload, parser.len, now))
-        return;
-    if (!fwpush_busy(&push))
-        demo_on_frame(parser.type, parser.payload, parser.len);
-}
-
-static void programmer_mode(void)
-{
-    log_printf("[H745] modo programador: SWD liberado para la pantalla\r\n");
-    __HAL_RCC_GPIOA_CLK_ENABLE();
-    GPIOA->PUPDR &= ~(GPIO_PUPDR_PUPD13 | GPIO_PUPDR_PUPD14);
-    GPIOA->MODER |= GPIO_MODER_MODE13 | GPIO_MODER_MODE14;
-    for (;;) {
-        HAL_GPIO_TogglePin(LD3_PORT, LD3_PIN);
-        HAL_Delay(250);
-    }
+    volatile ipc_t *s = IPC;
+    s->seq++;                                   /* impar: escribiendo */
+    __DMB();
+    for (int m = 0; m < 4; m++)
+        s->level_db[m] = b->dsp.level_db[m];
+    s->beam_db = b->dsp.beam_db;
+    s->doa_deg = b->dsp.doa_deg;
+    s->conf = b->dsp.conf;
+    s->doa_valid = b->dsp.doa_valid;
+    s->outside = b->dsp.outside;
+    s->interference = b->interference;
+    s->arc_frac = b->dsp.arc_frac;
+    s->gate = b->dsp.gate;
+    s->silent_mask = (uint8_t)(b->silent[0] | b->silent[1] << 1 | b->silent[2] << 2 | b->silent[3] << 3);
+    s->blocks++;
+    s->outside_blocks += b->dsp.outside;
+    s->overruns = b->overruns;
+    if (b->cycles > s->cycles_max)
+        s->cycles_max = b->cycles;
+    __DMB();
+    s->seq++;                                   /* par: listo */
 }
 
 int main(void)
 {
-    HAL_Init();          /* HSI a 64 MHz; los relojes rápidos vendrán después */
-    gpio_init();
-    log_init();
-    if (HAL_GPIO_ReadPin(BTN_PORT, BTN_PIN) == GPIO_PIN_SET)
-        programmer_mode();
-    uart_init();
-    log_printf("\r\n[H745] arranque. Firmware de pantalla incrustado: %lu bytes, CRC %08lX\r\n",
-               (unsigned long)DISPLAY_FW_SIZE, (unsigned long)DISPLAY_FW_CRC32);
+    /* Si el M4 arrancó solo, espera dormido a los relojes (patrón de CubeMX) */
+    int32_t t = 0xFFFF;
+    while (__HAL_RCC_GET_FLAG(RCC_FLAG_D2CKRDY) != RESET && --t > 0) {}
+    bool m4_waiting = t > 0;
 
-    push.image = display_fw_image;
-    push.size = DISPLAY_FW_SIZE;
-    push.crc32 = DISPLAY_FW_CRC32;
-    push.send = uart_send;
-    fwpush_init(&push, HAL_GetTick());
-    demo_init();
+    HAL_Init();
+    bool clk_ok = clock_init();
+    memset((void *)IPC, 0, sizeof(ipc_t));      /* antes de despertar al M4 */
+    IPC_SCOPE->seq = 0;
+    IPC_BEAM->wr = 0;
 
-    uint16_t ina_manuf = 0, ina_die = 0;
-    uint16_t ina_addr = ina3221_init(&ina_manuf, &ina_die);
-    if (ina_addr)
-        log_printf("[INA3221] encontrado en 0x%02X, fabricante 0x%04X (esperado 0x5449), chip 0x%04X (esperado 0x3220)\r\n",
-                   ina_addr, ina_manuf, ina_die);
-    else
-        log_printf("[INA3221] no responde en I2C1 (PB8/PB9, direcciones 0x40-0x43)\r\n");
-    uint32_t last_ina = 0;
+    /* Si el M4 no arrancó solo, se enciende ahora y se espera a que duerma */
+    bool forced = false;
+    if (!m4_waiting) {
+        HAL_RCCEx_EnableBootCore(RCC_BOOT_C2);
+        forced = true;
+        m4_stopped(M4_STOP_TIMEOUT_MS);
+    }
+    __HAL_RCC_HSEM_CLK_ENABLE();
+    HAL_HSEM_FastTake(0);
+    HAL_HSEM_Release(0, 0);                     /* despierta al M4 */
 
-    uint32_t last_blink = 0, btn_t0 = 0, last_log = 0;
-    bool btn_prev = false;
-    fwpush_state_t prev_state = push.state;
+    bool audio_ok = audio_init();               /* también MPU y cachés */
+    IPC->m7_mhz = SystemCoreClock / 1000000u;
+    IPC->clk_ok = clk_ok;
+    IPC->audio_ok = audio_ok;
+    IPC->m4_forced = forced;
+    ae_init();
+    IPC->ae_score = -1.0f;
+    __DMB();
+    IPC->magic = IPC_MAGIC;
 
+    uint32_t last_hb = HAL_GetTick();
+    audio_block_t ab;
     for (;;) {
-        uint32_t now = HAL_GetTick();
+        float focus, aperture;
+        read_config(&focus, &aperture);
 
-        while (rx_tail != rx_head) {
-            uint8_t b = rx_buf[rx_tail];
-            rx_tail = (uint16_t)((rx_tail + 1u) % RX_BUF);
-            if (dl_parse_byte(&parser, b))
-                handle_frame(now);
-        }
-
-        fwpush_poll(&push, now);
-        if (push.state != prev_state) {
-            log_printf("[H745] pantalla: %s", state_name(push.state));
-            if (push.state == FWPUSH_FAILED)
-                log_printf(" (error %u)", push.last_error);
-            if (push.state == FWPUSH_REBOOT)
-                log_printf(" (transferencia en %lu ms)", (unsigned long)(now - push.start_ms));
-            log_printf("\r\n");
-            prev_state = push.state;
-        }
-        if (push.state == FWPUSH_DATA && now - last_log >= 2000u) {
-            last_log = now;
-            log_printf("[H745] enviando %u%%\r\n", fwpush_progress(&push));
-        }
-        if (!fwpush_busy(&push) && push.state != FWPUSH_IDLE && push.state != FWPUSH_QUERY)
-            demo_poll(now);
-
-        /* INA3221: lectura y log cada segundo */
-        if (ina_addr && now - last_ina >= 1000u) {
-            last_ina = now;
-            int16_t ma[3] = {0};
-            int32_t bus[3] = {0}, sh[3] = {0};
-            bool ok = true;
-            for (int ch = 0; ch < 3; ch++) {
-                ok &= ina3221_read(ch, &bus[ch], &sh[ch]);
-                ma[ch] = (int16_t)(sh[ch] / INA3221_SHUNT_MOHM);   /* uV / mOhm = mA */
+        if (audio_ok && audio_poll(focus, aperture, &ab)) {
+            publish(&ab);
+            const float *beam = au_dsp_beam16k();
+            volatile int16_t *dst = IPC_BEAM->s[IPC_BEAM->wr % IPC_BEAM_SLOTS];
+            for (int i = 0; i < IPC_BEAM_N; i++) {
+                float v = beam[i] * 32767.0f;
+                dst[i] = (int16_t)(v > 32767.0f ? 32767 : v < -32768.0f ? -32768 : v);
             }
-            demo_set_power(ok, ma, (uint16_t)(bus[DL_MOTOR_CH] < 0 ? 0 : bus[DL_MOTOR_CH]));
-            log_printf("[INA3221] CH1 %ld mV %d mA | CH2 %ld mV %d mA | CH3 %ld mV %d mA | CRIT %d WARN %d%s\r\n",
-                       (long)bus[0], ma[0], (long)bus[1], ma[1], (long)bus[2], ma[2],
-                       ina3221_critical(), ina3221_warning(), ok ? "" : " (error de lectura)");
+            __DMB();
+            IPC_BEAM->wr++;
+            float e = ae_push_hop(beam);         /* autoencoder sobre el haz */
+            if (ae_cyc_mel > IPC->ae_mel_cyc_max) IPC->ae_mel_cyc_max = ae_cyc_mel;
+            if (ae_cyc_nn > IPC->ae_nn_cyc_max) IPC->ae_nn_cyc_max = ae_cyc_nn;
+            if (e >= 0) {
+                IPC->ae_err = e;
+                static float hist[32];
+                static uint32_t nh;
+                hist[nh++ % 32] = e;
+                float sum = 0;
+                uint32_t k = nh < 32 ? nh : 32;
+                for (uint32_t i = 0; i < k; i++)
+                    sum += hist[i];
+                IPC->ae_score = sum / (float)k;  /* 32 bits: se lee sin seq */
+            }
+            IPC->heartbeat++;
+        } else if (!audio_ok && HAL_GetTick() - last_hb >= 32u) {
+            last_hb = HAL_GetTick();
+            IPC->heartbeat++;                   /* vivo aunque no haya audio */
         }
-
-        /* Botón USER: forzar actualización (flanco de subida, antirrebote) */
-        bool btn = HAL_GPIO_ReadPin(BTN_PORT, BTN_PIN) == GPIO_PIN_SET;
-        if (btn && !btn_prev && now - btn_t0 > 300u) {
-            btn_t0 = now;
-            log_printf("[H745] boton USER: forzando actualizacion\r\n");
-            fwpush_force(&push, now);
-        }
-        btn_prev = btn;
-
-        /* LEDs */
-        if (now - last_blink >= (fwpush_busy(&push) ? 100u : 500u)) {
-            last_blink = now;
-            HAL_GPIO_TogglePin(LD1_PORT, LD1_PIN);
-        }
-        HAL_GPIO_WritePin(LD2_PORT, LD2_PIN, fwpush_busy(&push) ? GPIO_PIN_SET : GPIO_PIN_RESET);
-        HAL_GPIO_WritePin(LD3_PORT, LD3_PIN,
-                          push.state == FWPUSH_FAILED ? GPIO_PIN_SET : GPIO_PIN_RESET);
     }
 }

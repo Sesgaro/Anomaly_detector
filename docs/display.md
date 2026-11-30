@@ -106,8 +106,8 @@ cd firmware
 pio run -t upload        # compila display/, lo incrusta y programa la H745
 ```
 
-Al arrancar, la H745 pide `FW_INFO` a la pantalla por USART6 (PG14 → RX2,
-PG9 ← TX2). Si el CRC no coincide con el incrustado, le manda la imagen nueva
+Al arrancar, la H745 pide `FW_INFO` a la pantalla por USART2 (PD5 → RX2,
+PD6 ← TX2). Si el CRC no coincide con el incrustado, le manda la imagen nueva
 (unos 25 s a 115200 baud) y luego confirma que quedó "al día". El progreso se
 ve en la pantalla, en los LEDs de la rueda (violeta) y en el log de la H745
 por el puerto virtual del ST-Link (`/dev/ttyACM0`, 115200).

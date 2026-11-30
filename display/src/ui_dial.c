@@ -62,9 +62,7 @@ static bool is_wrap(const dial_t *d)
     return d->sweep >= 359.0f;
 }
 
-/* El recorrido se centra arriba. La vuelta completa empieza a la izquierda,
- * igual que el semicírculo, para que 0° (izquierda), 90° (frente, arriba) y
- * 180° (derecha) queden en el mismo lugar con 2 y con 4 micrófonos. */
+/* recorrido centrado arriba: 0° izquierda, 90° arriba, 180° derecha */
 static float start_deg(const dial_t *d)
 {
     return is_wrap(d) ? TOP_DEG - 90.0f : TOP_DEG - d->sweep / 2.0f;

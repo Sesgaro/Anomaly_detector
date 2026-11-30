@@ -99,11 +99,7 @@ RAMINL void flash_wait(void)
     while (FLASH->SR & FLASH_SR_BSY) {}
 }
 
-/*
- * Copia size bytes desde la W25Qxx (dirección src) a la flash interna en
- * APP_ADDR y reinicia. Corre desde RAM, con interrupciones deshabilitadas y
- * sin llamar a nada que esté en la flash interna (que se está borrando).
- */
+/* Copia la imagen de la W25Qxx a APP_ADDR y reinicia. Desde RAM, sin interrupciones */
 RAMFUNC static void install_from_ram(uint32_t src, uint32_t size)
 {
     uint32_t end = APP_ADDR + size;
@@ -117,9 +113,7 @@ RAMFUNC static void install_from_ram(uint32_t src, uint32_t size)
     FLASH->SR = FLASH_SR_EOP | FLASH_SR_SOP | FLASH_SR_WRPERR |
                 FLASH_SR_PGAERR | FLASH_SR_PGPERR | FLASH_SR_PGSERR;
 
-    /* Sectores del STM32F207VC: 2 = 0x08008000 (16 KB), 3 = 0x0800C000 (16 KB),
-     * 4 = 0x08010000 (64 KB), 5 = 0x08020000 (128 KB). Los sectores 0 y 1
-     * (bootloader de BTT) no se borran. */
+    /* sectores 2–5 desde 0x08008000; 0 y 1 (bootloader de BTT) no se tocan */
     for (uint32_t sec = 2u; sec <= 5u; sec++) {
         uint32_t start = (sec == 2u) ? 0x08008000u :
                          (sec == 3u) ? 0x0800C000u :
@@ -161,12 +155,8 @@ RAMFUNC static void install_from_ram(uint32_t src, uint32_t size)
 
 /* ---------------------------------- modo directo (sin flash SPI, desde RAM) */
 
-/*
- * Si la W25Qxx no está disponible, la imagen se graba directo en la flash
- * interna mientras llega. Todo corre desde RAM, con interrupciones apagadas y
- * el UART por sondeo. Si se interrumpe, la app queda borrada pero el
- * bootloader de BTT sigue intacto (recuperación por microSD o SWD).
- */
+/* Sin W25Qxx: graba directo en la flash interna mientras llega (desde RAM, UART
+ * por sondeo). Si se corta, queda el bootloader de BTT (microSD o SWD). */
 
 RAMINL void uart_putc(uint8_t c)
 {

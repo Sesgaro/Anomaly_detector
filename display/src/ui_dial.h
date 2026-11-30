@@ -3,12 +3,7 @@
 
 #include "lvgl.h"
 
-/*
- * Dial estilo Material 3 Expressive: forma de "galleta" ondulada al centro,
- * marcas, arco de progreso ondulado y un punto que señala el valor.
- * El recorrido se centra arriba: 270° por defecto, 180° (semicírculo) o 360°
- * (vuelta completa).
- */
+/* Dial Material 3 Expressive (galleta, marcas, arco ondulado); recorrido de 270°, 180° o 360° */
 lv_obj_t *ui_dial_create(lv_obj_t *parent, lv_coord_t size);
 
 void ui_dial_set_range(lv_obj_t *dial, int32_t min, int32_t max);
