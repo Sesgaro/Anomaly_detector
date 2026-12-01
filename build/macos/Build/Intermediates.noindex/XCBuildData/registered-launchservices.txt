@@ -1,0 +1,2 @@
+/Users/mafermartinez/Desktop/raimod/rai_mod_app/build/macos/Build/Products/Debug/rai_mod_app.app
+/Users/mafermartinez/Desktop/raimod/rai_mod_app/build/macos/Build/Products/Debug/rai_mod_app.app
