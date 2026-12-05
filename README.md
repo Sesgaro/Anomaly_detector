@@ -259,20 +259,164 @@ detector las identifica:
 
 ### PCB en KiCad (en paralelo)
 
-Decisión abierta: el arreglo de micrófonos puede ir en una **placa aparte**
-(recomendado) para fijar con precisión su separación y alejarlo del ruido del
-motor, conectado al *shield* con un cable corto para I2S.
+PCB tipo shield que se enchufa directamente sobre una *NUCLEO-H745ZI-Q* (STM32H745ZIT6) para d
+Cuatro micrófonos digitales I2S, colocados en las esquinas de un cuadrado, permiten estimar el *ángulo de llegada del sonido. Un monitor de corriente y voltaje (INA3221) y un acelerómetro (MPU-9250) complementan la medición. El resultado se muestra en una pantalla TFT y se monitorea por **Ethernet* (RJ45 de la Nucleo).
 
-La PCB **no es opcional**: es parte del proyecto final. El diseño en KiCad
-avanza en paralelo con el firmware, y cada versión se basa en lo que se valida
-antes en protoboard:
+## Características
 
-| Etapa | Contenido |
+- Se enchufa en los conectores *morpho CN11 y CN12* de la Nucleo.
+- *4 micrófonos INMP441* en las esquinas, a la misma distancia entre vecinos.
+- *INA3221* de 3 canales: mide el motor (12 V), el riel de 5 V y el riel de 3.3 V.
+- *MPU-9250* para medir vibración.
+- Conector para *pantalla BTT TFT35 V3.0* (por cable).
+- *Buzzer* de alerta.
+- Expansiones *I2C, SPI, UART e I2S*.
+- Alimentación de *12 V* con protección de entrada y regulación a 5 V.
+- PCB de *2 capas, con barras de cobre para 12 V, 5 V y 3.3 V y **plano de tierra* continuo.
+- Recorte para dejar libre el conector *RJ45* de la Nucleo.
+
+
+ ## Diagrama de alimentación
+
+
+12 V ─► J1 ─► F1 ─► D1 ─► filtro (C1, L1, C2, C3) ─► barra 12 V ─► U1 (regulador 5 V)
+ │                                                                     │
+ │                                                     J4 (INA CH2) ◄──┘
+ │                                                          │
+ │                                     barra 5 V ◄──────────┘
+ │                                        ├─► Nucleo (CN11-6, E5V)
+ │                                        ├─► Pantalla TFT (J31)
+ │                                        └─► LED indicador
+ │
+ └─► F2 ─► J7 (INA CH1) ─► C8 ─► J8 ─► driver del motor
+
+Nucleo 3V3 (CN11-16) ─► J5 (INA CH3) ─► FB1 ─► barra 3.3 V
+                                                 ├─► 4 micrófonos
+                                                 ├─► INA3221 (VS)
+                                                 ├─► MPU-9250
+                                                 ├─► buzzer
+                                                 └─► expansiones
+
+
+- Los *5 V* los genera el shield y alimentan a la Nucleo por *E5V* (JP2 de la Nucleo en *EXT*).
+- Los *3.3 V* los genera la Nucleo con su propio regulador; el shield los toma de CN11-16.
+- Toda la placa comparte *una sola tierra (GND)*.
+
+---
+
+## Conexiones con la Nucleo
+
+### Comunicación
+
+| Función | Pin STM32 | Conector morpho | Va a |
+|---|---|---|---|
+| SAI1 SCK (reloj I2S) | PE5 | CN11-50 | SCK de los 4 micrófonos |
+| SAI1 FS (WS) | PE4 | CN11-48 | WS de los 4 micrófonos |
+| SAI1 SD_A | PE6 | CN11-62 | SD de MIC1 y MIC2 |
+| SAI1 SD_B | PE3 | CN11-47 | SD de MIC3 y MIC4 |
+| I2C1 SCL | PB8 | CN12-3 | INA3221, MPU-9250, J34 |
+| I2C1 SDA | PB9 | CN12-5 | INA3221, MPU-9250, J34 |
+| USART2 TX | PD5 | CN11-41 | RX de la pantalla (J31) |
+| USART2 RX | PD6 | CN11-43 | TX de la pantalla (J31) |
+| Reset de la pantalla | PD4 | CN11-39 | RST de J31 |
+| INA3221 Warning | PF8 | CN11-54 | WAR del INA |
+| INA3221 Critical | PF9 | CN11-56 | CRI del INA |
+| Interrupción del MPU | PF14 | CN12-50 | INT del MPU |
+| Buzzer (TIM1_CH1) | PE9 | CN12-52 | SIG de J37 |
+| SPI1 SCK / MISO | PA5 / PA6 | CN12-11 / CN12-13 | J35 |
+| SPI1 MOSI / CS | PD7 / PD14 | CN11-45 / CN12-46 | J35 |
+| UART4 TX / RX | PD1 / PD0 | CN11-55 / CN11-57 | J36 |
+
+
+### Alimentación
+
+| Señal | Conector morpho |
 |---|---|
-| A | Esquemático del *shield* para la NUCLEO-H745ZI-Q (conectores ST Zio/morpho): entrada de 12 V de la fuente del motor y salida al motor pasando por el shunt del INA3221, regulador 12 V → 5 V, INMP441, MPU-9250/6500, INA3221, conector de la pantalla TFT35 (UART + 5 V). Ethernet usa el RJ45 de la Nucleo. El driver y el encoder del motor **no** van en esta PCB |
-| B | Revisión del esquemático contra el pinout validado (CubeMX) y reglas eléctricas (ERC) |
-| C | Layout: geometría del arreglo de micrófonos (separación d, simetría), pistas anchas para los 12 V del motor, separadas de la tierra analógica, shunt con conexión Kelvin |
-| D | DRC, archivos de fabricación (Gerber, BOM, posiciones) y pruebas de la placa armada |
+| 5 V hacia la Nucleo (E5V) | CN11-6 |
+| 3.3 V desde la Nucleo | CN11-16 |
+| GND | CN11-8, 19, 20, 22 y CN12-54, 63 |
+
+---
+
+## Módulos
+
+### Micrófonos INMP441
+
+| Micrófono | Posición | L/R | Línea de datos | Canal |
+|---|---|---|---|---|
+| MIC1 | Arriba izquierda | GND | SD_A (PE6) | Izquierdo |
+| MIC2 | Arriba derecha | 3.3 V | SD_A (PE6) | Derecho |
+| MIC3 | Abajo izquierda | GND | SD_B (PE3) | Izquierdo |
+| MIC4 | Abajo derecha | 3.3 V | SD_B (PE3) | Derecho |
+
+Cada micrófono va en dos tiras hembra de 1×3, con filas separadas *9.0 mm*, y la cara con las letras hacia arriba.
+
+### INA3221
+
+- Alimentación (VS): *3.3 V*. No usar 5 V: comparte el I2C con el MPU-9250, que solo acepta 3.3 V.
+- Dirección I2C: *0x40*.
+- Va acostado en J32 con *pines rectos*, VS a la derecha.
+- VPU no se conecta: activar *pull-up interno* en PF8 y PF9.
+
+| Canal | Mide | Conector en el shield |
+|---|---|---|
+| CH1 | Motor (12 V) | J7 |
+| CH2 | Riel de 5 V | J4 |
+| CH3 | Riel de 3.3 V | J5 |
+
+Cada canal se conecta con *2 cables cortos* (22–24 AWG): el agujero *(−)* del shield va a *VINx−* del INA y el *(+)* a *VINx+*.
+
+> Sin los cables de J4 y J5 (o un puente temporal en cada uno) no llegan los 5 V ni los 3.3 V al resto de la placa.
+
+### MPU-9250
+
+- Alimentación: 3.3 V.
+- AD0 → GND (dirección I2C *0x68*), NCS → 3.3 V (modo I2C), FSYNC → GND.
+
+### Pantalla BTT TFT35 V3.0 (J31)
+
+| Pin J31 | Señal |
+|---|---|
+| 1 | 5 V |
+| 2 | GND |
+| 3 | TX de la pantalla → PD6 |
+| 4 | RX de la pantalla ← PD5 |
+| 5 | RST ← PD4 |
+
+---
+
+## Conectores del shield
+
+| Conector | Uso |
+|---|---|
+| CN11 / CN12 | Hembras 2×35 hacia la Nucleo (por abajo del shield) |
+| J1 | Entrada de 12 V (+ izquierda, GND derecha) |
+| J8 | Salida al driver del motor (VM, GND) |
+| J7 / J4 / J5 | Canales CH1 / CH2 / CH3 del INA3221 |
+| J32 | INA3221 (hembra 1×8) |
+| J33 | MPU-9250 (hembra 1×10) |
+| M1–M4 | Micrófonos (2 × hembra 1×3 cada uno) |
+| J31 | Pantalla TFT35 |
+| J37 | Buzzer (VCC 3.3 V, GND, SIG) |
+| J34 | Expansión I2C |
+| J35 | Expansión SPI |
+| J36 | Expansión UART |
+| J25 | Señales I2S de los micrófonos (para osciloscopio) |
+
+---
+
+## Configuración del firmware (STM32CubeMX)
+
+- *SAI1:* bloque A maestro receptor; bloque B esclavo sincronizado con A; formato I2S, 32 bits, estéreo. La Nucleo debe leer el dato en el flanco de *subida* del reloj (HAL_SAI_InitProtocol con SAI_I2S_STANDARD lo configura así).
+- *I2C1:* PB8 / PB9.
+- *USART2:* PD5 / PD6 (pantalla).
+- *TIM1 canal 1:* PE9 en PWM (buzzer).
+- *PF8 y PF9:* entradas con pull-up interno (alertas del INA).
+- *PF14:* interrupción externa (EXTI) del MPU.
+- *SPI1* (PA5, PA6, PD7) y *UART4* (PD0, PD1): para las expansiones.
+- *Ethernet:* RMII de la Nucleo, sin cambios.
+
+---
 
 ## 8. Estructura prevista del repositorio
 
