@@ -37,6 +37,7 @@ static volatile bool win_new;
 static an_packet_t win_out;
 static unsigned rx_next;
 static volatile uint32_t tx_ok, tx_err, tx_nobuf;
+static uint32_t tx_fail_run;             /* envíos fallidos seguidos */
 static char log_ring[4096];               /* log pendiente de enviar */
 static volatile uint32_t log_wr, log_rd;
 
@@ -114,12 +115,19 @@ static err_t low_output(struct netif *n, struct pbuf *p)
     c.CRCPadCtrl = ETH_CRC_PAD_INSERT;
     c.Length = p->tot_len;
     c.TxBuffer = &b;
+    /* HAL_ETH_ReleaseTxPacket salta las entradas NULL sin descontar BuffersInUse, que crecía con
+     * cada trama: a los ~9 min (~58k tramas) la liberación se comía todo el M4. El Transmit
+     * bloqueante no copia pData (solo el _IT), así que la dirección se pone a mano. */
+    heth.TxDescList.CurrentPacketAddress = (uint32_t *)MEM->tx_buf;
     HAL_StatusTypeDef r = HAL_ETH_Transmit(&heth, &c, 20);
     HAL_ETH_ReleaseTxPacket(&heth);
-    if (r == HAL_OK)
+    if (r == HAL_OK) {
         tx_ok++;
-    else
+        tx_fail_run = 0;
+    } else {
         tx_err++;
+        tx_fail_run++;
+    }
     return r == HAL_OK ? ERR_OK : ERR_IF;
 }
 
@@ -182,26 +190,64 @@ static bool hw_init(void)
     heth.Init.TxDesc = MEM->tx_desc;
     heth.Init.RxBuffLen = BUF_LEN;
     if (HAL_ETH_Init(&heth) != HAL_OK) {
-        log_printf("[ETH] fallo HAL_ETH_Init (¿falta el reloj de 50 MHz del PHY?)\r\n");
+        static bool said;
+        if (!said)
+            log_printf("[ETH] fallo HAL_ETH_Init (¿falta el reloj de 50 MHz del PHY?), reintentando\r\n");
+        said = true;
         return false;
     }
     lan8742_IOCtx_t io = { phy_io_init, phy_io_init, phy_wr, phy_rd, phy_tick };
     LAN8742_RegisterBusIO(&phy, &io);
     if (LAN8742_Init(&phy) != LAN8742_STATUS_OK) {
-        log_printf("[ETH] el PHY LAN8742 no responde por MDIO\r\n");
+        static bool said;
+        if (!said)
+            log_printf("[ETH] el PHY LAN8742 no responde por MDIO, reintentando\r\n");
+        said = true;
         return false;
     }
+    /* Al encender en frío sin el ST-Link el PHY a veces no contesta por MDIO; LAN8742_Init "lo
+     * encuentra" igual (lee 0x0000/0xFFFF) y el enlace parece arriba sin enviar nada. Un reset del
+     * chip saca NRST y reinicia también al PHY (lo mismo que hacía el ST-Link al conectarse). */
+    uint32_t id1 = 0;
+    phy_rd(phy.DevAddr, 2, &id1);
+    if (id1 != 0x0007u) {                         /* PHYID1 del LAN8742 */
+        if (!(RCC_C2->RSR & (RCC_RSR_SFT1RSTF | RCC_RSR_SFT2RSTF)))   /* una sola vez por encendido */
+            NVIC_SystemReset();
+        log_printf("[ETH] el PHY no contesta (ID 0x%04lx) ni tras reiniciar la placa\r\n", id1);
+        LAN8742_DeInit(&phy);
+        return false;
+    }
+    if (RCC_C2->RSR & (RCC_RSR_SFT1RSTF | RCC_RSR_SFT2RSTF))
+        log_printf("[ETH] arranque tras reset por software (¿el PHY no contestó al encender?)\r\n");
     return true;
 }
 
 /* Revisa el enlace del PHY y arranca o detiene el MAC */
 static void link_poll(void)
 {
+    static int32_t last = -100;
     int32_t s = LAN8742_GetLinkState(&phy);
     bool up = s >= LAN8742_STATUS_100MBITS_FULLDUPLEX && s <= LAN8742_STATUS_10MBITS_HALFDUPLEX;
-    if (up == link)
+    if (tx_fail_run > 100) {   /* TX atascado (descriptores perdidos tras un corte): reiniciar el MAC */
+        log_printf("[ETH] envío atascado, reiniciando el MAC\r\n");
+        tx_fail_run = 0;
+        last = -100;
+    }
+    if (s == last || (!up && !link))
         return;
+    last = s;
     if (up) {
+        /* Reinicio completo, no solo Stop/Start: si el enlace se cae con una trama en el DMA, el
+         * descriptor queda tomado y el envío se suspende para siempre (pasó con los motores) */
+        HAL_ETH_Stop(&heth);
+        HAL_ETH_DeInit(&heth);
+        memset(MEM->rx_desc, 0, sizeof MEM->rx_desc);
+        memset(MEM->tx_desc, 0, sizeof MEM->tx_desc);
+        rx_next = 0;
+        if (HAL_ETH_Init(&heth) != HAL_OK) {
+            last = -100;       /* sin reloj del PHY todavía: reintenta en 500 ms */
+            return;
+        }
         ETH_MACConfigTypeDef m;
         HAL_ETH_GetMACConfig(&heth, &m);
         m.DuplexMode = (s == LAN8742_STATUS_100MBITS_FULLDUPLEX || s == LAN8742_STATUS_10MBITS_FULLDUPLEX)
@@ -344,9 +390,13 @@ static void send_window(void)
 void eth_task(void *arg)
 {
     (void)arg;
-    if (!hw_init())
-        for (;;)
-            vTaskDelay(portMAX_DELAY);              /* sin Ethernet; el resto sigue */
+    /* Al encender en frío el reloj de 50 MHz del PHY tarda y HAL_ETH_Init falla: reintentar.
+     * Antes se rendía al primer intento y la red solo volvía con un reset (p. ej. al conectar el ST-Link). */
+    unsigned tries = 1;
+    while (!hw_init()) {
+        vTaskDelay(pdMS_TO_TICKS(500));
+        tries++;
+    }
     ip4_addr_t ip, mask, gw;
     ip4addr_aton(ETH_IP, &ip);
     ip4addr_aton(ETH_NETMASK, &mask);
@@ -357,6 +407,7 @@ void eth_task(void *arg)
     netif_set_up(&nif);
     pcb = udp_new();
     ip_set_option(pcb, SOF_BROADCAST);
+    log_printf("[ETH] MAC y PHY listos al intento %u\r\n", tries);
 
     uint32_t last_link = 0;
     for (;;) {

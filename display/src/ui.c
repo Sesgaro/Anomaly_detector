@@ -1,4 +1,5 @@
-/* Interfaz Material 3 Expressive. Páginas: Estado, Umbral, Enfoque, Sistema.
+/* Interfaz Material 3 Expressive. Páginas: Estado, Enfoque, Sistema.
+ * Los umbrales no se editan aquí: se fijan en el firmware de la H745.
  * Rueda: girar ajusta, clic confirma, mantener cambia de página. */
 #include "ui.h"
 #include "ui_dial.h"
@@ -18,7 +19,7 @@
 #define RAIL_W      72
 #define CONTENT_X   (RAIL_W + 4)
 #define CONTENT_W   (LV_HOR_RES - CONTENT_X - 4)
-#define N_PAGES     4
+#define N_PAGES     3
 
 /* ---------------------------------------------------------------- general */
 
@@ -40,30 +41,8 @@ static metric_t m_audio, m_vib, m_curr;
 
 /* ---------------------------------------------------------------- umbrales */
 
-typedef struct {
-    const char *name;
-    const char *unit;
-    uint16_t    max;
-    uint16_t    step;
-    uint8_t     decimals;   /* 3 = valor ×1000 */
-    size_t      offset;
-    lv_obj_t   *row, *value;
-} thr_row_t;
-
-static thr_row_t rows[] = {
-    { "Audio · aviso",    "",    5000, 10, 3, offsetof(dl_thresholds_t, audio_warn_m)    },
-    { "Audio · anomalía", "",    5000, 10, 3, offsetof(dl_thresholds_t, audio_anom_m)    },
-    { "Vibración · aviso","mg",  4000, 10, 0, offsetof(dl_thresholds_t, vib_warn_mg)     },
-    { "Vibración · anom.","mg",  4000, 10, 0, offsetof(dl_thresholds_t, vib_anom_mg)     },
-    { "Corriente · aviso","mA",  8000, 50, 0, offsetof(dl_thresholds_t, current_warn_ma) },
-    { "Corriente · crít.","mA",  8000, 50, 0, offsetof(dl_thresholds_t, current_crit_ma) },
-};
-#define N_ROWS (int)(sizeof(rows) / sizeof(rows[0]))
-
-static dl_thresholds_t thr_edit, thr_remote;
-static bool thr_loaded, thr_dirty;
-static int thr_sel;
-static lv_obj_t *dial_thr, *lbl_thr_status, *btn_thr_send, *btn_thr_reset;
+/* Solo se muestran (colores de las barras): se fijan en el firmware de la H745 */
+static dl_thresholds_t thr_remote;
 
 /* ---------------------------------------------------------------- enfoque */
 
@@ -137,8 +116,8 @@ static void rail_cb(lv_event_t *e)
 
 static void build_rail(void)
 {
-    static const char *icons[N_PAGES] = { IC_HOME, IC_EDIT, IC_GPS, IC_SETTINGS };
-    static const char *names[N_PAGES] = { "Estado", "Umbral", "Enfoque", "Sistema" };
+    static const char *icons[N_PAGES] = { IC_HOME, IC_GPS, IC_SETTINGS };
+    static const char *names[N_PAGES] = { "Estado", "Enfoque", "Sistema" };
 
     for (int i = 0; i < N_PAGES; i++) {
         lv_obj_t *item = lv_obj_create(lv_scr_act());
@@ -265,156 +244,6 @@ static void metric_set(metric_t *m, bool valid, uint16_t v, uint16_t warn, uint1
 
     fmt_value(buf, sizeof(buf), v, decimals, unit);
     lv_label_set_text(m->value, buf);
-}
-
-/* ================================================================ umbrales */
-
-static uint16_t *thr_field(dl_thresholds_t *t, const thr_row_t *r)
-{
-    return (uint16_t *)((uint8_t *)t + r->offset);
-}
-
-static void thr_status(const char *txt, lv_color_t c)
-{
-    lv_label_set_text(lbl_thr_status, txt);
-    lv_obj_set_style_text_color(lbl_thr_status, c, 0);
-}
-
-static void thr_refresh(void)
-{
-    char buf[24];
-
-    for (int i = 0; i < N_ROWS; i++) {
-        thr_row_t *r = &rows[i];
-        bool sel = i == thr_sel;
-        fmt_value(buf, sizeof(buf), *thr_field(&thr_edit, r), r->decimals, r->unit);
-        lv_label_set_text(r->value, thr_loaded ? buf : "--");
-        lv_obj_set_style_bg_opa(r->row, sel ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
-    }
-
-    thr_row_t *r = &rows[thr_sel];
-    uint16_t v = *thr_field(&thr_edit, r);
-    if (r->decimals == 3)
-        lv_snprintf(buf, sizeof(buf), "%u.%02u", v / 1000u, (v % 1000u) / 10u);
-    else
-        lv_snprintf(buf, sizeof(buf), "%u", v);
-    ui_dial_set_range(dial_thr, 0, r->max);
-    ui_dial_set_value(dial_thr, v);
-    ui_dial_set_text(dial_thr, thr_loaded ? buf : "--", r->name);
-}
-
-static void thr_change(int32_t delta_steps)
-{
-    if (!thr_loaded)
-        return;
-    thr_row_t *r = &rows[thr_sel];
-    int32_t v = (int32_t)*thr_field(&thr_edit, r) + delta_steps * r->step;
-    if (v < 0) v = 0;
-    if (v > r->max) v = r->max;
-    *thr_field(&thr_edit, r) = (uint16_t)v;
-    thr_dirty = memcmp(&thr_edit, &thr_remote, sizeof(thr_edit)) != 0;
-    thr_status(thr_dirty ? "Cambios sin enviar" : "Sin cambios",
-               thr_dirty ? ST_ANOM : M3_ON_SURFACE_VARIANT);
-    thr_refresh();
-}
-
-static void thr_row_cb(lv_event_t *e)
-{
-    thr_sel = (int)(intptr_t)lv_event_get_user_data(e);
-    thr_refresh();
-}
-
-static void thr_step_cb(lv_event_t *e)
-{
-    static const int8_t steps[] = { -10, -1, 1, 10 };
-    lv_obj_t *seg = lv_event_get_target(e);
-    int i = m3_segmented_selected(seg);
-    if (i >= 0 && i < 4)
-        thr_change(steps[i]);
-    m3_segmented_select(seg, -1);   /* los botones de paso no quedan marcados */
-}
-
-static void thr_send(void)
-{
-    if (!thr_loaded)
-        return;
-    if (thr_edit.audio_warn_m >= thr_edit.audio_anom_m ||
-        thr_edit.vib_warn_mg >= thr_edit.vib_anom_mg ||
-        thr_edit.current_warn_ma >= thr_edit.current_crit_ma) {
-        thr_status("El aviso debe ser menor que la anomalía", ST_FAIL);
-        return;
-    }
-    link_send_thresholds(&thr_edit);
-    thr_status("Enviado, esperando confirmación", ST_WARN);
-}
-
-static void thr_send_cb(lv_event_t *e) { (void)e; thr_send(); }
-
-static void thr_reset_cb(lv_event_t *e)
-{
-    (void)e;
-    thr_edit = thr_remote;
-    thr_dirty = false;
-    thr_status("Sin cambios", M3_ON_SURFACE_VARIANT);
-    thr_refresh();
-}
-
-static void build_thresholds(lv_obj_t *p)
-{
-    static const char *steps[] = { "-10", "-1", "+1", "+10" };
-
-    lv_obj_t *dc = m3_card(p, M3_SURFACE_CONT, 28);
-    lv_obj_set_size(dc, 192, 308);
-    lv_obj_set_style_pad_all(dc, 4, 0);
-    dial_thr = ui_dial_create(dc, 184);
-    lv_obj_align(dial_thr, LV_ALIGN_TOP_MID, 0, 0);
-
-    lv_obj_t *seg = m3_segmented(dc, steps, 4, 42, 40, thr_step_cb);
-    lv_obj_align(seg, LV_ALIGN_TOP_MID, 0, 192);
-
-    lbl_thr_status = m3_label(dc, "", &font_body, M3_ON_SURFACE_VARIANT);
-    lv_obj_set_width(lbl_thr_status, 176);
-    lv_label_set_long_mode(lbl_thr_status, LV_LABEL_LONG_WRAP);
-    lv_obj_set_style_text_align(lbl_thr_status, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_align(lbl_thr_status, LV_ALIGN_TOP_MID, 0, 244);
-
-    lv_obj_t *lc = m3_card(p, M3_SURFACE_CONT, 28);
-    lv_obj_set_pos(lc, 200, 0);
-    lv_obj_set_size(lc, 200, 254);
-    lv_obj_set_style_pad_all(lc, 8, 0);
-    lv_obj_set_flex_flow(lc, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_style_pad_row(lc, 2, 0);
-
-    for (int i = 0; i < N_ROWS; i++) {
-        thr_row_t *r = &rows[i];
-        r->row = lv_obj_create(lc);
-        lv_obj_remove_style_all(r->row);
-        lv_obj_set_size(r->row, 184, 37);
-        lv_obj_set_style_radius(r->row, LV_RADIUS_CIRCLE, 0);
-        lv_obj_set_style_bg_color(r->row, M3_SECONDARY_CONTAINER, 0);
-        lv_obj_set_style_pad_hor(r->row, 12, 0);
-        lv_obj_add_flag(r->row, LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_clear_flag(r->row, LV_OBJ_FLAG_SCROLLABLE);
-        lv_obj_add_event_cb(r->row, thr_row_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
-
-        lv_obj_t *n = m3_label(r->row, r->name, &font_body, M3_ON_SURFACE);
-        lv_obj_align(n, LV_ALIGN_LEFT_MID, 0, -7);
-        lv_obj_set_style_text_color(n, M3_ON_SURFACE_VARIANT, 0);
-        r->value = m3_label(r->row, "--", &font_body, M3_ON_SURFACE);
-        lv_obj_align(r->value, LV_ALIGN_LEFT_MID, 0, 9);
-    }
-
-    btn_thr_send = m3_button(p, IC_UPLOAD "  Enviar", M3_PRIMARY, M3_ON_PRIMARY, 104, 46);
-    lv_obj_set_pos(btn_thr_send, 200, 262);
-    lv_obj_add_event_cb(btn_thr_send, thr_send_cb, LV_EVENT_CLICKED, NULL);
-    btn_thr_reset = m3_button(p, "Descartar", M3_SECONDARY_CONTAINER, M3_ON_SECONDARY_CONT, 90, 46);
-    lv_obj_set_pos(btn_thr_reset, 310, 262);
-    lv_obj_add_event_cb(btn_thr_reset, thr_reset_cb, LV_EVENT_CLICKED, NULL);
-
-    lv_obj_add_state(btn_thr_send, LV_STATE_DISABLED);
-    lv_obj_add_state(btn_thr_reset, LV_STATE_DISABLED);
-    thr_status("Esperando umbrales de la H745", M3_ON_SURFACE_VARIANT);
-    thr_refresh();
 }
 
 /* ================================================================ enfoque */
@@ -667,19 +496,11 @@ static void knob_handle(void)
         break;
     case 1:
         if (s)
-            thr_change(s);
-        if (ev == KNOB_EV_CLICK) {
-            thr_sel = (thr_sel + 1) % N_ROWS;
-            thr_refresh();
-        }
-        break;
-    case 2:
-        if (s)
             focus_change(s);
         if (ev == KNOB_EV_CLICK)
             focus_toggle_target();
         break;
-    case 3:
+    case 2:
         if (s) {
             int v = (int)settings()->brightness + s * 5;
             v = v < 10 ? 10 : (v > 100 ? 100 : v);
@@ -747,9 +568,8 @@ void ui_init(uint16_t lcd_id)
     for (int i = 0; i < N_PAGES; i++)
         pages[i] = page_create();
     build_state(pages[0]);
-    build_thresholds(pages[1]);
-    build_focus(pages[2]);
-    build_system(pages[3]);
+    build_focus(pages[1]);
+    build_system(pages[2]);
     show_page(0);
 }
 
@@ -813,7 +633,7 @@ static void update_state(bool alive, const dl_status_t *st)
     metric_set(&m_vib, st->flags & DL_FLAG_VIB_OK, st->vib_rms_mg,
                thr_remote.vib_warn_mg, thr_remote.vib_anom_mg, 0, "mg");
     int16_t i_motor = st->current_ma[DL_MOTOR_CH];
-    metric_set(&m_curr, st->flags & DL_FLAG_INA_OK, i_motor < 0 ? 0 : (uint16_t)i_motor,
+    metric_set(&m_curr, st->flags & DL_FLAG_CURRENT_OK, i_motor < 0 ? 0 : (uint16_t)i_motor,
                thr_remote.current_warn_ma, thr_remote.current_crit_ma, 0, "mA");
 }
 
@@ -836,20 +656,10 @@ void ui_update(void)
 
     update_state(alive, st);
 
-    /* Umbrales recibidos de la H745 */
+    /* Umbrales recibidos de la H745 (solo para colorear las barras) */
     dl_thresholds_t t;
-    if (link_thresholds(&t) && (!thr_loaded || memcmp(&t, &thr_remote, sizeof(t)) != 0)) {
-        bool was_loaded = thr_loaded;
+    if (link_thresholds(&t)) {
         thr_remote = t;
-        thr_loaded = true;
-        if (!thr_dirty || memcmp(&t, &thr_edit, sizeof(t)) == 0) {
-            thr_edit = t;
-            thr_dirty = false;
-            thr_status(was_loaded ? "Umbrales aplicados" : "Sincronizado", ST_OK_ON);
-        }
-        lv_obj_clear_state(btn_thr_send, LV_STATE_DISABLED);
-        lv_obj_clear_state(btn_thr_reset, LV_STATE_DISABLED);
-        thr_refresh();
     }
 
     /* Configuración recibida de la H745 */

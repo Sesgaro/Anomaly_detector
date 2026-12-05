@@ -2,7 +2,8 @@
 
 Firmware propio para la pantalla táctil BTT TFT35 B1 V3.0 (STM32F207VCT6),
 hecho con PlatformIO, STM32Cube HAL y LVGL 8.3. Muestra el estado que envía la
-STM32H745 y permite ajustar los umbrales de las alarmas. Los datos de la placa
+STM32H745. Los umbrales de las alarmas no se editan aquí: los fija el
+firmware de la H745 (la pantalla solo los recibe para colorear las barras). Los datos de la placa
 están en [docs/display.md](../docs/display.md).
 
 ## Interfaz
@@ -15,9 +16,6 @@ están en [docs/display.md](../docs/display.md).
   vibración y de la corriente del motor, coloreadas según los umbrales.
   `ANOMALIA` y `FALLA` hacen sonar el buzzer hasta que se toca **Reconocer
   alarma**.
-- **Umbrales**: deslizadores con botones -/+ para los 6 umbrales. **Enviar**
-  los manda a la H745; la pantalla muestra "Umbrales aplicados" cuando la H745
-  los devuelve confirmados.
 - **Enfoque**: arreglo de 4 micrófonos (0–360°), punto de enfoque fijo y apertura del arco
   y ángulo de enfoque, brillo, calibración del táctil y diagnóstico (controlador
   del LCD, tramas recibidas y errores).

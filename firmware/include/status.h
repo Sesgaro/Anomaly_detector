@@ -12,7 +12,7 @@ void status_on_frame(uint8_t type, const uint8_t *payload, uint8_t len);
 const dl_config_t *status_config(void);
 
 /* Desde otras tareas */
-void status_set_power(bool valid, const int16_t ma[3], uint16_t bus_mv);
+void status_set_current(bool valid, int16_t ma);   /* motor, ACS712 */
 void status_set_doa(bool valid, int16_t ddeg);
 void status_set_vib(uint16_t rms_mg);
 void status_set_m7(bool alive);

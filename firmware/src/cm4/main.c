@@ -2,7 +2,7 @@
  *
  *  Tarea       Prio  Periodo  Qué hace
  *  supervisor   5    100 ms   latido del M7
- *  sensores     4     10 ms   INA3221 (100 ms) y FIFO del MPU (30 ms), comparten I2C1
+ *  sensores     4     10 ms   corriente (ACS712 por ADC) y FIFO del MPU (30 ms, I2C1)
  *  pantalla     3      2 ms   USART2, actualización de la pantalla, botón, LEDs
  *  log          1      1 s    resumen por Ethernet (UDP 5008)
  *  red          2      2 ms   Ethernet: estado, detector, haz, log y muestras crudas
@@ -16,7 +16,8 @@
 #include "display_fwpush.h"
 #include "display_fw_info.h"
 #include "status.h"
-#include "ina3221.h"
+#include "i2c1.h"
+#include "acs712.h"
 #include "mpu9250.h"
 #include "eth.h"
 #include "ipc.h"
@@ -49,10 +50,9 @@ static fwpush_t    push;
 
 /* Últimas lecturas, para el log */
 static struct {
-    bool       ina_ok, mpu_new;
-    int32_t    bus_mv[3];
-    int16_t    ma[3];
-    bool       crit, warn;
+    bool       acs_ok, mpu_new;
+    int16_t    ma;          /* corriente del motor, promedio de 100 ms */
+    float      zero_mv;
     mpu_vib_t  vib;
     bool        win_new;
     an_packet_t win;
@@ -251,9 +251,11 @@ static void i2c_scan(void)
 static void sensors_task(void *arg)
 {
     (void)arg;
-    uint16_t ina = 0;
-    uint8_t who = 0, ina_fails = 0;
-    bool ina_warned = false, mpu_warned = false;
+    bool acs = false, acs_warned = false, mpu_warned = false;
+    uint8_t who = 0;
+    float zero_mv = 0, ma_s = 0;   /* ma_s, ma_n: promedio para el estado (100 ms) */
+    uint32_t ma_n = 0;
+    i2c1_init();
     /* ventana del detector (~1 s) */
     float i_s1 = 0, i_s2 = 0;
     uint32_t i_n = 0, an_seq = 0, vib_t = 0;
@@ -265,17 +267,19 @@ static void sensors_task(void *arg)
         vTaskDelayUntil(&t, pdMS_TO_TICKS(10));
 
         /* Sin sensor: reintenta cada segundo */
-        if (tick % 100 == 0 && (!ina || !who)) {
-            if (!ina) {
-                uint16_t manuf = 0, die = 0;
-                ina = ina3221_init(&manuf, &die);
-                if (ina)
-                    log_printf("[INA3221] encontrado en 0x%02X, fabricante 0x%04X (esperado 0x5449), chip 0x%04X (esperado 0x3220)\r\n",
-                               ina, manuf, die);
-                else if (!ina_warned)
-                    log_printf("[INA3221] no responde en I2C1 (PB8/PB9, direcciones 0x40-0x43); reintentando cada 1 s\r\n");
+        if (tick % 100 == 0 && (!acs || !who)) {
+            if (!acs) {
+                acs = acs712_init(&zero_mv);
+                if (acs)
+                    log_printf("[ACS712] listo en PA6, cero %d mV (esperado ~2500)\r\n", (int)zero_mv);
+                else if (!acs_warned || tick % 1000 == 0)   /* repite cada 10 s: al arrancar todavía no hay enlace */
+                    log_printf("[ACS712] no se ve en PA6 (cero %d mV, esperado ~2500): ¿5 V, divisor 10k/21.3k, cable a J35 MISO? "
+                               "Reintentando cada 1 s\r\n", (int)zero_mv);
+                acs_warned |= !acs;
             }
             if (!who) {
+                if (hi2c1.State != HAL_I2C_STATE_READY)
+                    i2c1_init();
                 who = mpu9250_init();
                 if (who)
                     log_printf("[MPU] encontrado en 0x68, WHO_AM_I 0x%02X (0x71 MPU-9250, 0x70 MPU-6500)\r\n", who);
@@ -283,9 +287,8 @@ static void sensors_task(void *arg)
                     log_printf("[MPU] no responde en I2C1 (0x68): falló el paso %d, error I2C 0x%lX; reintentando cada 1 s\r\n",
                                mpu9250_fail_step, (unsigned long)hi2c1.ErrorCode);
             }
-            if ((!ina && !ina_warned) || (!who && !mpu_warned))
+            if (!who && !mpu_warned)
                 i2c_scan();
-            ina_warned |= !ina;
             mpu_warned |= !who;
         }
         if (who && tick % 100 == 50 && HAL_GetTick() - vib_t > 2000) {
@@ -309,35 +312,29 @@ static void sensors_task(void *arg)
             taskEXIT_CRITICAL();
         }
 
-        if (ina && tick % 10 == 0) {
-            int16_t ma[3] = {0};
-            int32_t bus[3] = {0}, sh[3] = {0};
-            bool ok = true;
-            for (int ch = 0; ch < 3; ch++) {
-                ok &= ina3221_read(ch, &bus[ch], &sh[ch]);
-                ma[ch] = (int16_t)(sh[ch] / INA3221_SHUNT_MOHM);   /* uV / mOhm = mA */
-            }
-            ina_fails = ok ? 0 : ina_fails + 1;
-            if (ok) {
-                float i = (float)sh[DL_MOTOR_CH] / INA3221_SHUNT_MOHM;   /* mA con decimales */
-                i_s1 += i;
-                i_s2 += i * i;
+        float ma;
+        if (acs) {
+            if (acs712_read(&ma)) {
+                i_s1 += ma;
+                i_s2 += ma * ma;
                 i_n++;
+                ma_s += ma;
+                ma_n++;
+            } else {
+                log_printf("[ACS712] lectura fuera de rango: ¿se desconectó?\r\n");
+                acs = acs_warned = false;
             }
-            if (ina_fails >= 10) {                         /* 1 s sin respuesta */
-                log_printf("[INA3221] dejó de responder\r\n");
-                ina = 0;
-                ina_fails = 0;
-                ina_warned = false;
-            }
-            status_set_power(ok, ma, (uint16_t)(bus[DL_MOTOR_CH] < 0 ? 0 : bus[DL_MOTOR_CH]));
+        }
+        if (tick % 10 == 0) {
+            int16_t avg = ma_n ? (int16_t)lroundf(ma_s / (float)ma_n) : 0;
+            status_set_current(acs && ma_n, avg);
             taskENTER_CRITICAL();
-            sens.ina_ok = ok;
-            memcpy(sens.bus_mv, bus, sizeof(bus));
-            memcpy(sens.ma, ma, sizeof(ma));
-            sens.crit = ina3221_critical();
-            sens.warn = ina3221_warning();
+            sens.acs_ok = acs && ma_n;
+            sens.ma = avg;
+            sens.zero_mv = acs712_zero();
             taskEXIT_CRITICAL();
+            ma_s = 0;
+            ma_n = 0;
         }
 
         if (tick % 100 == 50) {   /* cierre de ventana (desfasado de los reintentos) */
@@ -516,9 +513,8 @@ static void log_task(void *arg)
                        (int)s.vib.mean_mg[0], (int)s.vib.mean_mg[1], (int)s.vib.mean_mg[2],
                        (unsigned long)s.vib.samples, (unsigned long)s.vib.overflows,
                        (unsigned long)s.vib.zeros, (unsigned long)s.vib.resyncs, (unsigned long)s.vib.spikes);
-        log_printf("[INA3221] CH1 (motor) %ld mV %d mA | CH2 %ld mV %d mA | CH3 %ld mV %d mA | CRIT %d WARN %d%s\r\n",
-                   (long)s.bus_mv[0], s.ma[0], (long)s.bus_mv[1], s.ma[1], (long)s.bus_mv[2], s.ma[2],
-                   s.crit, s.warn, s.ina_ok ? "" : " (sin lectura)");
+        if (s.acs_ok)
+            log_printf("[ACS712] motor %d mA (cero %d mV)\r\n", s.ma, (int)s.zero_mv);
         {
             static uint32_t pok, perr, pnob;
             uint32_t ok, err, nob;

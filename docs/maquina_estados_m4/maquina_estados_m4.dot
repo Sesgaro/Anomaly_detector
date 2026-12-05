@@ -1,0 +1,87 @@
+// Máquinas de estados del M4 (firmware/src/cm4). Generar:
+//   dot -Tsvg maquina_estados_m4.dot -o maquina_estados_m4.svg
+//   rsvg-convert -z 2 maquina_estados_m4.svg -o maquina_estados_m4.png
+digraph M4 {
+  graph [bgcolor="#111318", fontname="Google Sans", fontcolor="#E2E2E9", fontsize=22, rankdir=LR,
+         nodesep=0.35, ranksep=0.55, pad=0.4, compound=true, newrank=true,
+         label=<<B>Máquinas de estados del M4</B><BR/><FONT POINT-SIZE="13" COLOR="#C4C6D0">FreeRTOS · firmware/src/cm4 · common/display_fwpush.c</FONT>>, labelloc=t];
+  node  [shape=box, style="rounded,filled", fontname="Google Sans", fontsize=13, fontcolor="#D6E3FF",
+         fillcolor="#284777", color="#A8C8FF", penwidth=1.4, margin="0.18,0.08"];
+  edge  [fontname="Google Sans", fontsize=11, fontcolor="#C4C6D0", color="#8E9099", arrowsize=0.7];
+
+  // ------------------------------------------------------------ 1. arranque
+  subgraph cluster_boot {
+    label=<<B>1 · Arranque</B> <FONT POINT-SIZE="11" COLOR="#C4C6D0">main()</FONT>>; fontsize=16; style="rounded,filled"; fillcolor="#1D2024"; color="#44474E";
+    b0 [shape=circle, label="", width=0.2, fillcolor="#A8C8FF"];
+    stop [label="STOP (D2)\nespera al M7"];
+    init [label="HAL_Init · GPIO\n200 MHz"];
+    prog [label="Modo programador\nSWD libre · LD3 parpadea", fillcolor="#5B4300", color="#F5BF48", fontcolor="#FFDF9E"];
+    rtos [label="5 tareas + scheduler\nsupervisor·sensores·pantalla·log·red"];
+    b0 -> stop; stop -> init [label="HSEM 0 liberado\n(relojes listos)"];
+    init -> prog [label="USER\npresionado"]; init -> rtos [label="USER suelto"];
+  }
+
+  // ------------------------------------------------------------ 2. supervisor
+  subgraph cluster_sup {
+    label=<<B>2 · Latido del M7</B> <FONT POINT-SIZE="11" COLOR="#C4C6D0">supervisor, cada 100 ms</FONT>>; fontsize=16; style="rounded,filled"; fillcolor="#1D2024"; color="#44474E";
+    vivo [label="M7 vivo\nDETECTOR_OK"];
+    caido [label="M7 caído\nLD3 encendido · sin audio ni DOA", fillcolor="#93000A", color="#FFB4AB", fontcolor="#FFDAD6"];
+    vivo -> caido [label="latido igual\n3 veces (300 ms)"];
+    caido -> vivo [label="el latido\ncambia"];
+    vivo -> vivo [label="latido cambia"];
+  }
+
+  // ------------------------------------------------------------ 3. nivel de alerta
+  subgraph cluster_lvl {
+    label=<<B>3 · Nivel de alerta</B> <FONT POINT-SIZE="11" COLOR="#C4C6D0">status.c, cada 100 ms: se recalcula sin memoria (gana el peor)</FONT>>; fontsize=16; style="rounded,filled"; fillcolor="#1D2024"; color="#44474E";
+    nrm  [label="NORMAL", fillcolor="#284777", color="#A8C8FF", fontcolor="#D6E3FF"];
+    adv  [label="ADVERTENCIA", fillcolor="#5B4300", color="#F5BF48", fontcolor="#FFDF9E"];
+    anm  [label="ANOMALIA\n(la app/panel detiene la SKR)", fillcolor="#6E3900", color="#FFB783", fontcolor="#FFDCC4"];
+    fal  [label="FALLA", fillcolor="#93000A", color="#FFB4AB", fontcolor="#FFDAD6"];
+    nrm -> adv [label="AE ≥ 0.609  o  vib ≥ 300 mg\no  I ≥ 1500 mA"];
+    adv -> anm [label="AE ≥ 0.743\no  vib ≥ 700 mg"];
+    anm -> fal [label="I ≥ 2500 mA\n(sobrecorriente)"];
+    fal -> nrm [label="todo bajo el umbral\n(siguiente ciclo)", style=dashed, constraint=false];
+  }
+
+  // ------------------------------------------------------------ 4. Isolation Forest
+  subgraph cluster_if {
+    label=<<B>4 · Isolation Forest</B> <FONT POINT-SIZE="11" COLOR="#C4C6D0">anomaly.c, una ventana por segundo</FONT>>; fontsize=16; style="rounded,filled"; fillcolor="#1D2024"; color="#44474E";
+    i0 [label="0 · normal"];
+    i1 [label="1 · advertencia", fillcolor="#5B4300", color="#F5BF48", fontcolor="#FFDF9E"];
+    i2 [label="2 · alarma", fillcolor="#6E3900", color="#FFB783", fontcolor="#FFDCC4"];
+    i0 -> i1 [label="score ≥ 0.624\n2 ventanas seguidas"];
+    i1 -> i2 [label="score ≥ 0.652\n2 ventanas seguidas"];
+    i2 -> i1 [label="baja de 0.652", style=dashed];
+    i1 -> i0 [label="baja de 0.624", style=dashed];
+  }
+
+  // ------------------------------------------------------------ 5. pantalla
+  subgraph cluster_fw {
+    label=<<B>5 · Actualización de la pantalla</B> <FONT POINT-SIZE="11" COLOR="#C4C6D0">tarea pantalla (USART2) · display_fwpush.c</FONT>>; fontsize=16; style="rounded,filled"; fillcolor="#1D2024"; color="#44474E";
+    IDLE  [label="IDLE\nespera 1.5 s"];
+    QUERY [label="QUERY\npide FW_INFO"];
+    BEGIN [label="BEGIN\nborra flash SPI", fillcolor="#3E4759", color="#BEC6DC", fontcolor="#DAE2F9"];
+    DATA  [label="DATA\nenvía bloques · LD2", fillcolor="#3E4759", color="#BEC6DC", fontcolor="#DAE2F9"];
+    END   [label="END\nverifica CRC", fillcolor="#3E4759", color="#BEC6DC", fontcolor="#DAE2F9"];
+    REBOOT [label="REBOOT\nespera 3 s"];
+    UPD   [label="UP_TO_DATE\nmanda STATUS a 10 Hz", fillcolor="#573E5C", color="#DCBCE0", fontcolor="#F9D8FD", penwidth=2.4];
+    FAIL  [label="FAILED\nLD3 · reintenta en 10 s", fillcolor="#93000A", color="#FFB4AB", fontcolor="#FFDAD6"];
+    IDLE -> QUERY [label="1.5 s"];
+    QUERY -> UPD [label="CRC y tamaño\niguales"];
+    QUERY -> BEGIN [label="otra imagen o\n4 × 400 ms sin respuesta"];
+    BEGIN -> DATA [label="ACK OK"];
+    DATA -> DATA [label="ACK: siguiente\nbloque"];
+    DATA -> END [label="último bloque"];
+    END -> REBOOT [label="ACK OK"];
+    REBOOT -> IDLE [label="3 s: volver a\npreguntar"];
+    {BEGIN DATA END} -> FAIL [label="error o\ntiempo agotado", color="#FFB4AB", fontcolor="#FFB4AB"];
+    FAIL -> IDLE [label="10 s\n(máx. 3 intentos)", style=dashed];
+    UPD -> BEGIN [label="botón USER\n(forzar)", style=dashed, color="#F5BF48", fontcolor="#F5BF48"];
+  }
+
+  // uniones entre máquinas (qué alimenta a qué)
+  rtos -> vivo  [ltail=cluster_boot, lhead=cluster_sup, style=dotted, color="#44474E", label="arrancan\nlas tareas"];
+  vivo -> nrm   [ltail=cluster_sup, lhead=cluster_lvl, style=dotted, color="#44474E", label="sin M7: sin\nscore del AE"];
+  UPD -> nrm    [ltail=cluster_fw, lhead=cluster_lvl, style=dotted, color="#44474E", label="solo fuera de\nla actualización"];
+}

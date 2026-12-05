@@ -48,6 +48,7 @@ const header = (k, title) => { // k: nombre de la sección, solo para leer el c�
   txt(0.6, 0.62, 10.6, 0.9, title, { font: F.h, size: 42, bold: true, anim: 1 });
 };
 const footer = (n) => {
+  cur.progress = true;   // la barra de avance se agrega al final, cuando ya se sabe el total
   txt(0.6, 6.98, 4, 0.3, "RAY-MOD · CADENA DE AUDIO", { size: 12, bold: true, cs: 1, color: C.outline });
   txt(11.7, 6.98, 1.0, 0.3, String(deck.length).padStart(2, "0"), { font: F.m, size: 12, color: C.outline, align: "right" });
 };
@@ -57,7 +58,25 @@ const label = (x, y, w, h, runs, o = {}) => txt(x, y, w, h, runs, { align: "cent
 // ======================= Animaciones del mecanismo =======================
 // anim(): un elemento que se dibuja cuadro por cuadro (t ∈ [0,1)). En el .pptx va como GIF en bucle;
 // en el HTML, como una tira de cuadros SVG que avanza con una animación CSS (se puede pausar y capturar).
-const anim = (name, x, y, w, h, frame, o = {}) => add({ t: "anim", name, x, y, w, h, frame, loop: 4, fps: 15, bg: C.surface, still: 0.3, ...o });
+// svgI: diagrama fijo (SVG inline en el HTML, PNG en el .pptx). Las piezas que se mueven van en MV(...)
+// y solo se animan con transformaciones CSS (translate/rotate/scale/opacity): nada se redibuja por cuadro.
+const svgI = (name, x, y, w, h, draw, o = {}) => add({ t: "svg", name, x, y, w, h, draw, ...o });
+const MV = (cls, vars, inner) => `<g class="mv mv-${cls}" style="${vars}">${inner}</g>`;
+const HID = "opacity:0;";                                   // no se ve en la versión fija; la animación lo muestra
+const ST = (inner) => `<g class="stonly">${inner}</g>`;   // solo en la versión fija (pptx y vistas previas)
+const ORG = (c, x, y) => `transform-box:view-box;transform-origin:${c.X(x).toFixed(1)}px ${c.Y(y).toFixed(1)}px;`;
+const PX_ = (v) => `${v.toFixed(1)}px`;
+const DAT = JSON.parse(fs.readFileSync(path.join(__dirname, "datos.json"), "utf8"));
+// Punto que sigue a una onda: sube y baja senoidal con las mismas reglas .mv que la onda que se desliza
+// (mismo arranque, duración y avance lineal), así no se desfasan al cambiar de diapositiva.
+let KF_N = 0;
+const sineKF = (amp, phase, dur, off = 0) => {   // translateY = off + amp·sin(2πt/dur + phase)
+  const name = `kf${KF_N++}`, n = 96;
+  let k = "";
+  for (let i = 0; i <= n; i++) k += `${((i / n) * 100).toFixed(3)}%{translate:0 ${(off + amp * Math.sin(2 * Math.PI * (i / n) + phase)).toFixed(2)}px}`;
+  cur.css = (cur.css || "") + `@keyframes ${name}{${k}}`;
+  return `animation-name:${name};--d:${dur}s;`;
+};
 const K = (n) => "#" + C[n];
 const TAU = 2 * Math.PI;
 const fr = (v) => v - Math.floor(v);
@@ -99,12 +118,60 @@ function planeWave(c, cx, cy, half, srcDeg, t, { reach = 2.6, clip = "", fronts 
     const sk = -reach + fr(t + k / fronts) * 2 * reach;
     const op = clamp(1 - Math.abs(sk) / reach, 0, 1);
     const ax = cx + vx * sk, ay = cy + vy * sk;
-    s += seg(c, ax - px * reach * 1.3, ay - py * reach * 1.3, ax + px * reach * 1.3, ay + py * reach * 1.3, K("opc"), 6, `opacity="${(0.85 * op).toFixed(2)}" ${clip}`);
+    s += ST(seg(c, ax - px * reach * 1.3, ay - py * reach * 1.3, ax + px * reach * 1.3, ay + py * reach * 1.3, K("opc"), 6, `opacity="${(0.85 * op).toFixed(2)}" ${clip}`));
     mics.forEach(([mx, my], i) => { const d = (mx - cx) * vx + (my - cy) * vy - sk; hits[i] = Math.max(hits[i], clamp(1 - Math.abs(d) / 0.18, 0, 1)); });
   }
   s += path_(`M${P(c, cx - half, cy - half)}L${P(c, cx + half, cy - half)}L${P(c, cx + half, cy + half)}L${P(c, cx - half, cy + half)}Z`, K("opc"), 3, 'stroke-dasharray="10 8" opacity="0.7"');
-  mics.forEach(([mx, my, n], i) => (s += micG(c, mx, my, 0.3, labels ? n : "", hits[i])));
+  mics.forEach(([mx, my, n], i) => (s += micG(c, mx, my, 0.3, labels ? n : "", 0)));
   return s;
+}
+// Frentes de onda que se desplazan (CSS) y anillos que se encienden al pasar por cada micrófono
+function waveMotion(c, cx, cy, half, srcDeg, { reach, T = 4, n = 3, clipId, L, rMic = 0.3 }) {
+  const [ux, uy] = dirS(srcDeg), vx = -ux, vy = -uy, px = -vy, py = vx;
+  let s = `<g clip-path="url(#${clipId})">`;
+  for (let k = 0; k < n; k++) {
+    const ax = cx - vx * reach, ay = cy - vy * reach;
+    s += MV("travel", `--d:${T}s;--dl:${(-k * T / n).toFixed(3)}s;--tx:${PX_(c.S(vx * 2 * reach))};--ty:${PX_(c.S(vy * 2 * reach))};${HID}`,
+      seg(c, ax - px * L, ay - py * L, ax + px * L, ay + py * L, K("opc"), 6));
+  }
+  s += "</g>";
+  const per = T / n;
+  [[cx - half, cy - half], [cx + half, cy - half], [cx - half, cy + half], [cx + half, cy + half]].forEach(([mx, my]) => {
+    const frac = ((mx - cx) * vx + (my - cy) * vy + reach) / (2 * reach);
+    s += MV("flash", `--d:${per.toFixed(4)}s;--dl:${((frac * T) % per).toFixed(3)}s;${HID}`, dot(c, mx, my, rMic * 1.6, K("opc"), 'opacity="0.55"'));
+  });
+  return s;
+}
+
+// ======================= Gráficas con datos =======================
+const hex2 = (h) => [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)];
+const ramp = (stops) => (v) => {
+  v = clamp(v, 0, 1) * (stops.length - 1);
+  const i = Math.min(stops.length - 2, Math.floor(v)), f = v - i, a = hex2(stops[i]), b = hex2(stops[i + 1]);
+  return "#" + a.map((x, k) => Math.round(x + (b[k] - x) * f).toString(16).padStart(2, "0")).join("");
+};
+const rampMel = ramp([C.surface, "1A2A44", C.pc, "4F79B8", C.primary, C.opc]);
+const rampVoto = ramp([C.scn, C.schh, C.pc, C.primary, C.opc]);      // −1 … 1
+// Mapa de calor: M[fila][col], fila 0 abajo
+function heat(c, x, y, w, h, M, color, { flip = true } = {}) {
+  const R = M.length, Cn = M[0].length, cw = w / Cn, rh = h / R;
+  let s = "";
+  M.forEach((row, i) => row.forEach((v, j) => {
+    const yy = flip ? y + h - (i + 1) * rh : y + i * rh;
+    s += `<rect x="${c.X(x + j * cw).toFixed(1)}" y="${c.Y(yy).toFixed(1)}" width="${(c.S(cw) + 0.6).toFixed(1)}" height="${(c.S(rh) + 0.6).toFixed(1)}" fill="${color(v)}"/>`;
+  }));
+  return s;
+}
+const T_ = (M) => M[0].map((_, j) => M.map((r) => r[j]));      // trasponer
+// Polar en dB (−30…0) con anillos
+function polarDb(c, cx, cy, R, vals, stepDeg, col) {
+  let s = "";
+  for (const db of [0, -10, -20]) s += `<circle cx="${c.X(cx)}" cy="${c.Y(cy)}" r="${c.S(R * (1 + db / 30))}" fill="none" stroke="${K("ov")}" stroke-width="${db === 0 ? 2.5 : 1.5}" ${db ? 'stroke-dasharray="5 6"' : ""}/>`;
+  const [ax, ay] = dirS(60), [bx, by] = dirS(120);
+  s += `<path d="M${P(c, cx, cy)}L${P(c, cx + ax * R, cy + ay * R)}A${c.S(R)},${c.S(R)} 0 0 1 ${P(c, cx + bx * R, cy + by * R)}Z" fill="${K("pc")}" opacity="0.5"/>`;
+  let d = "";
+  vals.forEach((v, i) => { const [x, y] = dirS(i * stepDeg), r = R * (1 + Math.max(-30, v) / 30); d += (i ? "L" : "M") + P(c, cx + x * r, cy + y * r); });
+  return s + `<path d="${d}Z" fill="${col}" fill-opacity="0.18" stroke="${col}" stroke-width="4" stroke-linejoin="round"/>`;
 }
 
 // =============================== 1. Portada ===============================
@@ -113,11 +180,13 @@ slide(`Esta presentación explica, desde cero, qué le pasa al sonido desde que 
 La cadena tiene cinco pasos que corren en el Cortex-M7 cada 32 milisegundos: captura, DOA (de dónde viene el sonido), beamforming (sumar los micrófonos apuntando al motor), máscara por dirección con compuerta (quitar lo que viene de otro lado) y diezmado (bajar de 48 a 16 kHz).
 
 Cada término técnico se define la primera vez que aparece, y al final hay un glosario. En la animación, los frentes de onda de un sonido cruzan el arreglo: cada micrófono se enciende cuando el frente lo alcanza, y no todos a la vez. De esa diferencia de tiempos sale todo lo demás.`);
-anim("portada", 7.85, 0.75, 5.1, 5.1, (t, c) => {
-  const cx = 10.4, cy = 3.3, id = `k${Math.round(t * 1e4)}`;
-  return `<clipPath id="${id}"><path d="${cookieD(c, cx, cy, 2.5, 12, 0.09, (t * TAU) / 12)}"/></clipPath>`
-    + `<path d="${cookieD(c, cx, cy, 2.5, 12, 0.09, (t * TAU) / 12)}" fill="${K("pc")}"/>`
-    + planeWave(c, cx, cy, 1.0, 60, t, { reach: 2.5, clip: `clip-path="url(#${id})"` });
+
+img(7.85, 0.75, 5.1, 5.1, "cookie12_pc.png", { anim: 2, fx: { k: "spin", dur: 96 } });
+svgI("portada", 7.85, 0.75, 5.1, 5.1, (c) => {
+  const cx = 10.4, cy = 3.3;
+  return `<clipPath id="cpPortada"><circle cx="${c.X(cx)}" cy="${c.Y(cy)}" r="${c.S(2.4)}"/></clipPath>`
+    + waveMotion(c, cx, cy, 1.0, 60, { reach: 2.5, clipId: "cpPortada", L: 3.3 })
+    + planeWave(c, cx, cy, 1.0, 60, 0.3, { reach: 2.5, clip: 'clip-path="url(#cpPortada)"' });
 }, { anim: 2 });
 kicker(0.7, 1.25, "RAY-MOD · procesamiento de audio en el Cortex-M7", C.primary, { anim: 1 });
 txt(0.7, 1.6, 7.0, 0.85, "La cadena de audio,", { font: F.h, size: 42, bold: true, anim: 1 });
@@ -140,14 +209,16 @@ Los ángulos se miden vistos desde arriba y en sentido horario: 0° es la izquie
 
 El INMP441 es un micrófono MEMS digital: no entrega un voltaje, sino directamente números, por un bus llamado I2S. El microcontrolador junta 1536 muestras de cada micrófono, que a 48 000 muestras por segundo son 32 milisegundos. A eso le llamamos un bloque, y todo el procesamiento corre una vez por bloque: unas 31 veces por segundo.`);
 header("Panorama", "Cuatro micrófonos, un cuadrado");
-anim("convencion", 1.45, 2.45, 3.7, 3.7, (t, c) => {
-  const cx = 3.3, cy = 4.3, R = 1.75, a = t * 360;
-  const [x0, y0] = dirS(0), [x1, y1] = dirS(a);
-  const large = a > 180 ? 1 : 0;
+svgI("convencion", 1.45, 2.45, 3.7, 3.7, (c) => {
+  const cx = 3.3, cy = 4.3, R = 1.75;
+  const [a0x, a0y] = dirS(12), [a1x, a1y] = dirS(70);
   let s = `<circle cx="${c.X(cx)}" cy="${c.Y(cy)}" r="${c.S(R)}" fill="none" stroke="${K("ov")}" stroke-width="4" stroke-dasharray="12 10"/>`;
-  if (a > 1) s += `<path d="M${P(c, cx + x0 * R, cy + y0 * R)}A${c.S(R)},${c.S(R)} 0 ${large} 1 ${P(c, cx + x1 * R, cy + y1 * R)}" fill="none" stroke="${K("primary")}" stroke-width="7" stroke-linecap="round" opacity="0.8"/>`;
-  return s + dot(c, cx + x1 * R, cy + y1 * R, 0.13, K("primary"));
-}, { loop: 8, fps: 12, anim: 2, still: 0.3 });
+  s += `<path d="M${P(c, cx + a0x * (R + 0.18), cy + a0y * (R + 0.18))}A${c.S(R + 0.18)},${c.S(R + 0.18)} 0 0 1 ${P(c, cx + a1x * (R + 0.18), cy + a1y * (R + 0.18))}" fill="none" stroke="${K("primary")}" stroke-width="5" stroke-linecap="round" opacity="0.8"/>`;
+  const [hx, hy] = [cx + a1x * (R + 0.18), cy + a1y * (R + 0.18)];
+  s += path_(`M${P(c, hx - 0.16, hy - 0.02)}L${P(c, hx, hy)}L${P(c, hx - 0.06, hy + 0.15)}`, K("primary"), 5);
+  s += ST(dot(c, cx - R, cy, 0.13, K("primary")));
+  return s + MV("spin", `--d:8s;${ORG(c, cx, cy)}${HID}`, dot(c, cx - R, cy, 0.13, K("primary")));
+}, { anim: 2 });
 {
   const cx = 3.3, cy = 4.3, h = 1.1, d = 0.62;
   line(cx - h, cy - h, cx + h, cy - h, C.outline, 2, { anim: 2 });
@@ -204,12 +275,10 @@ header("La cadena", "Del micrófono al autoencoder");
     txt(x + 0.25, 4.3, 1.9, 0.8, [{ t: "sale: ", bold: true }, { t: o }], { size: 13, color: last ? C.otc : C.on, ls: 1.05, anim: a });
   });
 }
-anim("riel", 0.6, 5.55, 12.1, 0.62, (t, c) => {
-  const y = 5.86, x = 0.85 + smooth(fr(t)) * 11.6, purple = x > 10.4;
-  const op = fr(t) < 0.06 ? fr(t) / 0.06 : fr(t) > 0.94 ? (1 - fr(t)) / 0.06 : 1;
-  return box_(c, 0.6, 5.62, 12.1, 0.48, 0.24, K("pc")) + box_(c, 10.4, 5.62, 2.3, 0.48, 0.24, K("tc"))
-    + dot(c, x, y, 0.16, purple ? K("tertiary") : K("opc"), `opacity="${op.toFixed(2)}"`);
-}, { anim: 7, still: 0.45 });
+svgI("riel", 0.6, 5.55, 12.1, 0.62, (c) =>
+  box_(c, 0.6, 5.62, 12.1, 0.48, 0.24, K("pc")) + box_(c, 10.4, 5.62, 2.3, 0.48, 0.24, K("tc"))
+  + ST(dot(c, 5.4, 5.86, 0.16, K("opc")))
+  + MV("travel", `--d:8s;--tx:${PX_(c.S(11.6))};--ty:0px;${HID}`, dot(c, 0.85, 5.86, 0.16, K("opc"))), { anim: 7 });
 txt(0.85, 5.62, 4, 0.48, [{ t: "48", font: F.m, bold: true }, { t: " kHz · 4 canales" }], { size: 13, color: C.opc, valign: "middle", anim: 7 });
 txt(10.55, 5.62, 2.0, 0.48, [{ t: "16", font: F.m, bold: true }, { t: " kHz · 1 canal" }], { size: 13, color: C.otc, valign: "middle", anim: 7 });
 txt(0.6, 6.32, 12, 0.35, "El DOA no modifica el audio: su resultado lo usa la compuerta del paso 4 y la bandera de interferencia.", { size: 13, color: C.onv, anim: 8 });
@@ -223,18 +292,16 @@ La frecuencia de muestreo dice cuántas muestras por segundo se toman. Aquí son
 Hay un límite que conviene tener desde ahora, el de Nyquist: con una frecuencia de muestreo dada solo se pueden representar frecuencias hasta la mitad. A 48 kHz, hasta 24 kHz. A 16 kHz, que es a donde bajaremos al final, solo hasta 8 kHz. Lo que esté por encima no desaparece: se disfraza de otra frecuencia más baja. Eso se llama aliasing y lo veremos en el diezmado.`);
 header("Conceptos base", "Muestra y frecuencia de muestreo");
 rect(0.6, 1.85, 7.5, 4.85, C.sch, { r: 0.45, anim: 2 });
-anim("muestreo", 0.8, 2.1, 7.1, 4.35, (t, c) => {
+svgI("muestreo", 0.8, 2.1, 7.1, 4.35, (c) => {
   const x0 = 1.0, x1 = 7.7, yc = 4.1, A = 1.45, f = (x) => 0.75 * Math.sin(1.35 * x) + 0.35 * Math.sin(3.1 * x + 1);
-  const xs = x0 + fr(t) * (x1 - x0) * 1.08;
   let s = seg(c, x0, yc, x1, yc, K("ov"), 2) + path_(curve(c, x0, x1, yc, A, f), K("onv"), 3, 'opacity="0.55"');
   for (let x = x0; x <= x1 + 1e-6; x += 0.28) {
-    if (x > xs) break;
     const y = yc - A * f(x);
+    s += MV("flash", `--d:4s;--dl:${(4 * (x - x0) / (x1 - x0)).toFixed(2)}s;${HID}`, dot(c, x, y, 0.17, K("opc"), 'opacity="0.55"'));
     s += seg(c, x, yc, x, y, K("primary"), 3) + dot(c, x, y, 0.07, K("primary"));
   }
-  if (xs <= x1) s += seg(c, xs, 2.25, xs, 5.95, K("tertiary"), 3, 'stroke-dasharray="8 7"');
-  return s;
-}, { bg: C.sch, anim: 2, still: 0.7 });
+  return s + MV("slide", `--d:4s;--tx:${PX_(c.S(x1 - x0))};--ty:0px;${HID}`, seg(c, x0, 2.25, x0, 5.95, K("tertiary"), 3, 'stroke-dasharray="8 7"'));
+}, { anim: 2 });
 txt(1.0, 6.05, 6.9, 0.4, "presión del aire (gris) · muestras tomadas (azul)", { size: 12, color: C.onv, anim: 3 });
 txt(8.45, 1.9, 4.25, 0.4, "Muestra", { size: 20, bold: true, anim: 3 });
 txt(8.45, 2.32, 4.25, 1.0, "El valor de la presión medido en un instante; el micrófono lo entrega como un número.", { size: 14, color: C.onv, ls: 1.05, anim: 3 });
@@ -255,34 +322,36 @@ SAI es el periférico del STM32 que habla I2S. Tiene dos bloques: el A es el mae
 
 DMA es un controlador que copia datos del periférico a la memoria sin usar el procesador. Trabaja en doble buffer: mientras llena una mitad, el M7 procesa la otra. Cada vez que una mitad se llena, hay un bloque nuevo de 32 ms listo.`);
 header("Conceptos base", "Cómo llegan: I2S, SAI y DMA");
-anim("i2s", 2.05, 1.85, 10.65, 3.35, (t, c) => {
-  let s = "";
-  // relojes: SCK como onda cuadrada que avanza (desde el SAI hacia los micrófonos)
-  const yS = 2.05;
+svgI("i2s", 2.05, 1.85, 10.65, 3.35, (c) => {
+  let s = `<clipPath id="cpSck"><rect x="${c.X(2.15)}" y="${c.Y(1.9)}" width="${c.S(2.55)}" height="${c.S(0.4)}"/></clipPath>`;
+  s += `<clipPath id="cpSd"><rect x="${c.X(2.15)}" y="${c.Y(2.5)}" width="${c.S(2.55)}" height="${c.S(2.2)}"/></clipPath>`;
+  s += `<clipPath id="cpDma"><rect x="${c.X(7.0)}" y="${c.Y(3.4)}" width="${c.S(1.3)}" height="${c.S(0.4)}"/></clipPath>`;
+  // reloj SCK: onda cuadrada que corre (se desplaza un periodo por ciclo)
   let d = "";
-  for (let i = 0; i <= 64; i++) { const x = 2.15 + i * 0.04; const v = Math.floor(i / 2 + t * 16) % 2; d += (i ? "L" : "M") + P(c, x, yS + (v ? 0 : 0.14)); }
-  s += path_(d, K("tertiary"), 3);
+  for (let i = 0; i <= 70; i++) { const x = 2.15 - 0.16 + i * 0.04, v = Math.floor(i / 2) % 2; d += (i ? "L" : "M") + P(c, x, 2.05 + (v ? 0 : 0.14)); }
+  s += `<g clip-path="url(#cpSck)">` + MV("slide", `--d:1s;--tx:${PX_(c.S(0.16))};--ty:0px;`, path_(d, K("tertiary"), 3)) + "</g>";
   s += tx(c, 2.15, 2.42, "SCK y WS (los mismos para los 4)", 11, K("tertiary"));
-  // líneas de datos SD A y SD B con bits que viajan hacia el SAI
   for (const [y, lbl] of [[2.95, "SD A"], [4.3, "SD B"]]) {
     s += seg(c, 2.15, y, 4.7, y, K("ov"), 5);
-    for (let k = 0; k < 6; k++) { const x = 2.2 + fr(t * 2 + k / 6) * 2.45; s += box_(c, x - 0.05, y - 0.09, 0.1, 0.18, 0.03, K("primary"), `opacity="${(0.4 + 0.6 * ((k % 2) ? 1 : 0.5)).toFixed(2)}"`); }
+    let bits = "";
+    for (let k = -1; k < 7; k++) { const x = 2.2 + k * 0.42; bits += box_(c, x - 0.05, y - 0.09, 0.1, 0.18, 0.03, K("primary"), `opacity="${k % 2 ? 1 : 0.55}"`); }
+    s += `<g clip-path="url(#cpSd)">` + MV("slide", `--d:1s;--tx:${PX_(c.S(0.84))};--ty:0px;`, bits) + "</g>";
     s += tx(c, 3.15, y - 0.17, lbl, 12, K("onv"), 'font-weight="700"');
   }
-  // DMA: flecha con paquetes hacia la memoria
   s += seg(c, 7.0, 3.6, 8.3, 3.6, K("ov"), 5);
-  for (let k = 0; k < 3; k++) { const x = 7.05 + fr(t * 2 + k / 3) * 1.2; s += dot(c, x, 3.6, 0.07, K("opc")); }
-  // memoria con dos mitades que se llenan por turnos
-  const u = fr(t * 2), half = Math.floor(fr(t) * 2);
+  let dm = "";
+  for (let k = -1; k < 4; k++) dm += dot(c, 7.05 + k * 0.4, 3.6, 0.07, K("opc"));
+  s += `<g clip-path="url(#cpDma)">` + MV("slide", `--d:1s;--tx:${PX_(c.S(0.4))};--ty:0px;`, dm) + "</g>";
   for (let h = 0; h < 2; h++) {
-    const y = 2.55 + h * 1.25, fill = h === half ? u : 0;
+    const y = 2.55 + h * 1.25;
     s += box_(c, 8.6, y, 3.95, 0.9, 0.2, K("sch"));
-    if (fill > 0) s += box_(c, 8.6, y, Math.max(0.2, 3.95 * fill), 0.9, 0.2, K("pc"));
-    s += tx(c, 8.8, y + 0.36, h === half ? "DMA llenando" : "M7 procesando", 12, K("on"), 'font-weight="700"');
-    s += tx(c, 8.8, y + 0.68, `mitad ${h + 1} · 1536 muestras × 4`, 11, K("onv"));
+    s += ST(h === 0 ? box_(c, 8.6, y, 3.95, 0.9, 0.2, K("pc")) : "");
+    s += MV("fill", `--d:2s;--dl:${h}s;${HID}`, box_(c, 8.6, y, 3.95, 0.9, 0.2, K("pc")));
+    s += tx(c, 8.8, y + 0.36, `mitad ${h + 1}`, 12, K("on"), 'font-weight="700"');
+    s += tx(c, 8.8, y + 0.68, "1536 muestras × 4 · se llenan por turnos", 11, K("onv"));
   }
   return s;
-}, { anim: 3, still: 0.3 });
+}, { anim: 3 });
 {
   const mics = [["1", "izq.", 2.65], ["2", "der.", 3.25], ["3", "izq.", 4.0], ["4", "der.", 4.6]];
   for (const [n, s, y] of mics) {
@@ -320,28 +389,29 @@ La animación está a escala: la barra morada mide lo mismo que el lado del arre
 La fase es en qué punto del ciclo va la onda, medida en grados o radianes: 360 grados es un ciclo completo. Abajo hay dos copias del mismo tono, una retrasada respecto a la otra: el retraso se ve como un desfase. Un retardo tau equivale a un giro de fase de 2·pi·f·tau: el mismo retardo es poca fase en graves y mucha fase en agudos. La máscara por dirección mide justamente esa fase.`);
 header("Conceptos base", "Frecuencia, longitud de onda y fase");
 rect(0.6, 1.85, 7.6, 3.25, C.sch, { r: 0.45, anim: 2 });
-anim("lambda", 0.75, 2.0, 7.3, 2.95, (t, c) => {
-  const x0 = 1.0, scale = 6.6 / 0.70; // pulgadas por metro: 70 cm en 6.6 in
-  const xm = (m) => x0 + m * scale;
-  let s = "";
-  for (const [yc, f, col] of [[2.75, 500, "primary"], [4.1, 3000, "tertiary"]]) {
-    const lam = 343 / f;
-    s += path_(curve(c, x0, xm(0.70), yc, 0.32, (x) => Math.sin(TAU * (((x - x0) / scale) / lam - t * (f === 500 ? 1 : 2))), 300), K(col), 4);
+svgI("lambda", 0.75, 2.0, 7.3, 2.95, (c) => {
+  const x0 = 1.0, scale = 6.6 / 0.70, xm = (m) => x0 + m * scale, x1 = xm(0.70);
+  let s = `<clipPath id="cpLam"><rect x="${c.X(x0)}" y="${c.Y(2.2)}" width="${c.S(x1 - x0)}" height="${c.S(2.3)}"/></clipPath><g clip-path="url(#cpLam)">`;
+  for (const [yc, f, col, T] of [[2.75, 500, "primary", 4], [4.1, 3000, "tertiary", 4 / 6]]) {
+    const lam = (343 / f) * scale;
+    s += MV("slide", `--d:${T.toFixed(4)}s;--tx:${PX_(c.S(lam))};--ty:0px;`, path_(curve(c, x0 - lam, x1, yc, 0.32, (x) => Math.sin(TAU * (x - x0) / lam), 400), K(col), 4));
   }
-  s += box_(c, x0, 4.62, 0.102 * scale, 0.14, 0.07, K("tertiary"));
-  for (let cm = 0; cm <= 70; cm += 10) { s += seg(c, xm(cm / 100), 4.82, xm(cm / 100), 4.9, K("ov"), 2); }
+  s += "</g>" + box_(c, x0, 4.62, 0.102 * scale, 0.14, 0.07, K("tertiary"));
+  for (let cm = 0; cm <= 70; cm += 10) s += seg(c, xm(cm / 100), 4.82, xm(cm / 100), 4.9, K("ov"), 2);
   return s;
-}, { bg: C.sch, anim: 2, still: 0.1 });
+}, { anim: 2 });
 txt(1.0, 2.05, 6.0, 0.35, [{ t: "500 Hz", bold: true, color: C.primary }, { t: " · λ ≈ 69 cm" }], { size: 13, color: C.onv, anim: 3 });
 txt(1.0, 3.4, 6.0, 0.35, [{ t: "3 kHz", bold: true, color: C.tertiary }, { t: " · λ ≈ 11 cm" }], { size: 13, color: C.onv, anim: 3 });
 txt(2.15, 4.5, 3.5, 0.35, "← 102 mm: el lado del arreglo", { size: 12, color: C.onv, anim: 3 });
 rect(0.6, 5.25, 7.6, 1.5, C.sch, { r: 0.45, anim: 4 });
-anim("fase", 0.75, 5.35, 7.3, 1.3, (t, c) => {
-  const x0 = 2.6, x1 = 7.8, ph = 0.6 + 0.9 * (0.5 - 0.5 * Math.cos(TAU * t));
-  return path_(curve(c, x0, x1, 6.0, 0.42, (x) => Math.sin(TAU * (x - x0) / 1.7)), K("primary"), 4)
-    + path_(curve(c, x0, x1, 6.0, 0.42, (x) => Math.sin(TAU * (x - x0) / 1.7 - ph)), K("tertiary"), 4)
-    + seg(c, x0 + 1.7 / 4, 5.5, x0 + 1.7 / 4 + (ph / TAU) * 1.7, 5.5, K("on"), 3);
-}, { bg: C.sch, anim: 4, still: 0.5 });
+svgI("fase", 0.75, 5.35, 7.3, 1.3, (c) => {
+  const x0 = 2.6, x1 = 7.8, ph = 1.1, per = 1.7;
+  let s = `<clipPath id="cpFase"><rect x="${c.X(x0)}" y="${c.Y(5.4)}" width="${c.S(x1 - x0)}" height="${c.S(1.2)}"/></clipPath><g clip-path="url(#cpFase)">`;
+  s += MV("slide", `--d:2s;--tx:${PX_(c.S(per))};--ty:0px;`,
+    path_(curve(c, x0 - per, x1, 6.0, 0.42, (x) => Math.sin(TAU * (x - x0) / per)), K("primary"), 4)
+    + path_(curve(c, x0 - per, x1, 6.0, 0.42, (x) => Math.sin(TAU * (x - x0) / per - ph)), K("tertiary"), 4));
+  return s + "</g>" + seg(c, x0 + per / 4, 5.5, x0 + per / 4 + (ph / TAU) * per, 5.5, K("on"), 3);
+}, { anim: 4 });
 txt(0.9, 5.4, 1.65, 1.2, [{ t: "Fase", bold: true, size: 16, br: true }, { t: "el mismo tono, retrasado: se ve como desfase" }], { size: 12, color: C.onv, ls: 1.05, anim: 4 });
 txt(8.5, 1.9, 4.2, 0.4, "Frecuencia (f)", { size: 19, bold: true, anim: 5 });
 txt(8.5, 2.3, 4.2, 0.7, "Cuántas veces por segundo se repite la onda, en hertz (Hz).", { size: 14, color: C.onv, ls: 1.05, anim: 5 });
@@ -354,62 +424,127 @@ txt(8.5, 5.4, 4.2, 1.3, "En qué punto del ciclo va la onda (360° = un ciclo). 
 footer();
 
 // =========================== 7. FFT, bins, ventana, STFT ===========================
-slide(`Para trabajar por frecuencias se usa la FFT, la transformada rápida de Fourier. Toma un trozo de N muestras y calcula de qué frecuencias está hecho: cuánta energía y qué fase tiene cada una. El resultado se llama espectro.
+slide(`Para trabajar por frecuencias se usa la FFT, la transformada rápida de Fourier. Toma un trozo de N muestras y calcula de qué frecuencias está hecho: cuánta energía y qué fase tiene cada una. El resultado se llama espectro. La FFT no da frecuencias continuas sino escalones fijos, los bins o bandas, separados fs / N: 23.4 Hz con N = 2048 a 48 kHz, como en el DOA, y 46.9 Hz con N = 1024, como en la máscara.
 
-La FFT no da frecuencias continuas sino separadas en escalones fijos; cada escalón se llama bin o banda. La separación es la frecuencia de muestreo entre N. Con N = 2048 a 48 kHz, como en el DOA, cada bin mide 23.4 Hz. Con N = 1024, como en la máscara, mide 46.9 Hz.
+Todo el audio de esta diapositiva es real: clips de 16 kHz del haz de la placa, de los que se usarán para entrenar el autoencoder (pc/model/data/normal). Arriba, 16 ms (256 muestras) de un clip de música (${DAT.clips.musica}); abajo, un clip de los motores en modo impresora 3D (${DAT.clips.impresora}).
 
-Antes de la FFT se multiplica el trozo por una ventana, aquí la de Hann, que tiene forma de campana: baja los bordes a cero. Sin eso, el corte brusco al principio y al final del trozo aparece en el espectro como frecuencias que no existen.
+Arriba, la ventana de Hann. La FFT supone que el trozo se repite sin fin, así que si el trozo empieza y termina en valores distintos, en la unión hay un salto. Ese salto no es parte del sonido, pero la FFT lo ve y reparte energía falsa por todo el espectro: es la fuga espectral. La solución es multiplicar el trozo, muestra por muestra, por la campana de Hann, que vale cero en los bordes y uno en el centro. El producto ya empieza y termina en cero. La línea que recorre los tres paneles marca la misma muestra en los tres. A la derecha, el espectro del mismo trozo sin ventana, morado, y con ventana, azul: con la ventana los picos de las notas quedan angostos y entre ellos el piso baja varios decibeles; sin ventana la fuga rellena los huecos.
 
-La STFT, transformada de Fourier de tiempo corto, es repetir eso trozo tras trozo, con trozos que se traslapan. La animación de abajo lo muestra: la campana avanza media ventana cada vez y cada posición produce una columna del espectrograma, que es el espectro a lo largo del tiempo.`);
+Abajo, la STFT, transformada de Fourier de tiempo corto: la campana de 1024 muestras (64 ms) se desliza 512 muestras cada vez, la mitad, y cada posición da una FFT, que se dibuja como una columna: el color es el nivel de cada frecuencia, de 50 Hz a 4 kHz en escala mel. Columna tras columna se arma el espectrograma, que es el espectro a lo largo del tiempo. Se ven los patrones que se repiten del modo impresora.`);
 header("Conceptos base", "Del tiempo a la frecuencia: FFT y STFT");
 const defs7 = [
-  ["FFT", "calcula de qué frecuencias está hecho un trozo de N muestras: su espectro."],
-  ["Bin (banda)", "cada frecuencia que entrega la FFT; separadas fs / N: 23.4 Hz con N = 2048 (DOA) y 46.9 Hz con N = 1024 (máscara)."],
-  ["Ventana de Hann", "campana que lleva los bordes del trozo a cero para que la FFT no vea saltos falsos."],
-  ["STFT", "FFT de trozos traslapados, uno tras otro: el espectro a lo largo del tiempo (espectrograma)."],
+  ["FFT", "de qué frecuencias está hecho un trozo de N muestras: su espectro."],
+  ["Bin (banda)", "cada frecuencia de la FFT, separadas fs / N: 23.4 Hz (N = 2048, DOA), 46.9 Hz (N = 1024, máscara)."],
+  ["Ventana de Hann", "campana que lleva los bordes del trozo a cero: sin saltos falsos, sin fuga espectral."],
+  ["STFT", "FFT de trozos traslapados, uno tras otro: el espectrograma."],
 ];
 defs7.forEach(([t, d], i) => {
-  rect(0.6, 1.85 + i * 1.23, 4.9, 1.1, C.sch, { r: 0.35, anim: 2 + i });
-  txt(0.85, 1.9 + i * 1.23, 4.45, 1.0, [{ t: t + ": ", bold: true, color: C.primary }, { t: d }], { size: 13, color: C.on, valign: "middle", ls: 1.05, anim: 2 + i });
+  rect(0.6, 1.85 + i * 1.23, 3.55, 1.1, C.sch, { r: 0.35, anim: 2 + i });
+  txt(0.8, 1.88 + i * 1.23, 3.2, 1.04, [{ t: t + ": ", bold: true, color: C.primary }, { t: d }], { size: 12, color: C.on, valign: "middle", ls: 1.03, anim: 2 + i });
 });
-rect(5.75, 1.85, 6.95, 2.3, C.sch, { r: 0.4, anim: 3 });
-anim("fft", 5.85, 1.95, 6.75, 2.1, (t, c) => {
-  const x0 = 6.05, x1 = 8.75, yc = 3.05;
-  const sig = (x) => 0.6 * Math.sin(TAU * (x - x0) * 2.2 + t * TAU) + 0.35 * Math.sin(TAU * (x - x0) * 5.1 + 2 * t * TAU);
-  const hann = (x) => 0.5 - 0.5 * Math.cos(TAU * (x - x0) / (x1 - x0));
-  let s = path_(curve(c, x0, x1, yc, 0.55, sig), K("onv"), 3, 'opacity="0.45"');
-  s += path_(curve(c, x0, x1, yc, 0.55, (x) => sig(x) * hann(x)), K("primary"), 3);
-  s += path_(curve(c, x0, x1, 3.75, 1.35, hann), K("tertiary"), 2.5, 'stroke-dasharray="7 6"');
-  s += path_(`M${P(c, 8.95, 3.05)}L${P(c, 9.45, 3.05)}M${P(c, 9.3, 2.92)}L${P(c, 9.45, 3.05)}L${P(c, 9.3, 3.18)}`, K("on"), 3);
-  const bins = 22;
-  for (let k = 0; k < bins; k++) {
-    const f = k * 0.45, v = 0.08 + 0.95 * Math.exp(-((f - 2.2) ** 2) / 0.12) + 0.6 * Math.exp(-((f - 5.1) ** 2) / 0.12);
-    const h = Math.min(1.6, v * 1.55);
-    s += box_(c, 9.7 + k * 0.125, 3.75 - h, 0.09, h, 0.02, K(k === 5 || k === 11 ? "primary" : "ov"));
-  }
+rect(4.35, 1.85, 8.35, 2.4, C.sch, { r: 0.4, anim: 3 });
+svgI("hann", 4.4, 1.9, 8.25, 2.3, (c) => {
+  const H = DAT.hann, N = H.trozo.length, w = 1.75, yc = 3.05, A = 0.6, xs = [4.55, 6.6, 8.65];
+  const hann = (i) => 0.5 - 0.5 * Math.cos(TAU * i / N);
+  const plot = (x0, f, col, wd = 2) => { let d = ""; for (let i = 0; i < N; i++) d += (i ? "L" : "M") + P(c, x0 + (w * i) / (N - 1), yc - A * f(i)); return path_(d, col, wd); };
+  let s = "";
+  xs.forEach((x0) => (s += seg(c, x0, yc, x0 + w, yc, K("ov"), 1.5)));
+  s += plot(xs[0], (i) => H.trozo[i], K("onv"));
+  s += plot(xs[1], (i) => 2 * hann(i) - 1, K("tertiary"), 3);   // campana de 0 a 1 dibujada a todo lo alto
+  s += tx(c, xs[1] - 0.12, yc + A + 0.05, "0", 10, K("onv"), 'font-family="Google Sans Code"') + tx(c, xs[1] - 0.12, yc - A + 0.08, "1", 10, K("onv"), 'font-family="Google Sans Code"');
+  s += plot(xs[2], (i) => H.trozo[i] * hann(i), K("primary"));
+  // bordes: salto en el original, cero en el producto
+  for (const xe of [xs[0], xs[0] + w]) s += dot(c, xe, yc - A * H.trozo[xe === xs[0] ? 0 : N - 1], 0.06, K("fail"));
+  for (const xe of [xs[2], xs[2] + w]) s += dot(c, xe, yc, 0.06, K("primary"));
+  s += tx(c, xs[1] - 0.15, yc + 0.1, "×", 16, K("on"), 'text-anchor="middle" font-weight="700"') + tx(c, xs[2] - 0.15, yc + 0.1, "=", 16, K("on"), 'text-anchor="middle" font-weight="700"');
+  // la misma muestra en los tres paneles
+  let ln = "";
+  xs.forEach((x0) => (ln += seg(c, x0, yc - A - 0.05, x0, yc + A + 0.05, K("on"), 2, 'opacity="0.8"')));
+  s += MV("slide", `--d:4s;--tx:${PX_(c.S(w))};--ty:0px;${HID}`, ln);
+  // espectro sin / con ventana, 0–4 kHz
+  const x0 = 10.75, x1 = 12.5, yT = 2.4, yB = 3.7, Xf = (i, n) => x0 + ((x1 - x0) * i) / (n - 1), Yd = (db) => yT + (-db / 80) * (yB - yT);
+  const sp = (v, col, wd) => { let d = ""; v.forEach((db, i) => (d += (i ? "L" : "M") + P(c, Xf(i, v.length), Yd(db)))); return path_(d, col, wd); };
+  s += seg(c, x0, yB, x1, yB, K("ov"), 1.5) + sp(H.sin, K("tertiary"), 2) + sp(H.con, K("primary"), 2.2);
+  s += tx(c, x0, yB + 0.22, "0", 9, K("onv"), 'font-family="Google Sans Code"') + tx(c, x1, yB + 0.22, "4 kHz", 9, K("onv"), 'font-family="Google Sans Code" text-anchor="end"');
+  s += tx(c, x0 - 0.06, yT + 0.05, "0", 9, K("onv"), 'font-family="Google Sans Code" text-anchor="end"') + tx(c, x0 - 0.06, yB, "−80", 9, K("onv"), 'font-family="Google Sans Code" text-anchor="end"');
   return s;
-}, { bg: C.sch, anim: 3, still: 0.2 });
-txt(6.05, 1.98, 3.0, 0.3, "trozo × ventana de Hann", { size: 12, color: C.onv, anim: 3 });
-txt(9.7, 1.98, 2.8, 0.3, "espectro (un bin por barra)", { size: 12, color: C.onv, anim: 3 });
-txt(9.15, 2.62, 0.6, 0.3, "FFT", { size: 12, bold: true, anim: 3 });
-rect(5.75, 4.3, 6.95, 2.45, C.sch, { r: 0.4, anim: 6 });
-anim("stft", 5.85, 4.4, 6.75, 2.25, (t, c) => {
-  const x0 = 6.05, x1 = 12.45, yc = 5.0, win = 1.6, hop = win / 2;
-  const sig = (x) => 0.55 * Math.sin(TAU * (x - x0) * (1.5 + 0.35 * (x - x0)));
-  let s = path_(curve(c, x0, x1, yc, 0.42, sig, 300), K("onv"), 2.5, 'opacity="0.7"');
-  const nW = Math.floor((x1 - x0 - win) / hop) + 1, cur = Math.floor(fr(t) * nW);
-  const a = x0 + cur * hop;
-  s += path_(curve(c, a, a + win, 5.45, 0.9, (x) => 0.5 - 0.5 * Math.cos(TAU * (x - a) / win)), K("tertiary"), 3);
-  for (let k = 0; k <= cur; k++) {
-    const xc = x0 + k * hop + win / 2, fc = 1.5 + 0.35 * (k * hop + win / 2);
-    for (let b = 0; b < 8; b++) {
-      const v = Math.exp(-((b * 0.55 - (fc - 1.5) * 1.6) ** 2) / 0.35);
-      s += box_(c, xc - 0.3, 6.45 - (b + 1) * 0.1, 0.6, 0.085, 0.01, v > 0.3 ? K("primary") : K("ov"), `opacity="${(0.35 + 0.65 * v).toFixed(2)}"`);
-    }
-  }
+}, { anim: 3 });
+const cap7 = (x, w, s, col = C.onv) => txt(x, 1.95, w, 0.3, s, { size: 11, color: col, anim: 3 });
+cap7(4.55, 1.9, "trozo real (16 ms)");
+cap7(6.6, 1.9, "ventana de Hann");
+cap7(8.65, 1.9, "producto");
+txt(10.7, 1.95, 1.95, 0.3, [{ t: "sin", color: C.tertiary, bold: true }, { t: " / " }, { t: "con", color: C.primary, bold: true }, { t: " ventana (dB)" }], { size: 11, color: C.onv, anim: 3 });
+txt(4.55, 3.82, 1.9, 0.3, [{ t: "● ", color: C.fail }, { t: "bordes ≠ 0: salto" }], { size: 11, color: C.onv, anim: 4 });
+txt(8.65, 3.82, 1.9, 0.3, [{ t: "● ", color: C.primary }, { t: "bordes en 0" }], { size: 11, color: C.onv, anim: 4 });
+rect(4.35, 4.4, 8.35, 2.35, C.sch, { r: 0.4, anim: 6 });
+svgI("stft", 4.4, 4.45, 8.25, 2.25, (c) => {
+  const S_ = DAT.stft, NC = S_.spec[0].length, x0 = 5.05, x1 = 12.45, yc = 5.1, A = 0.26, yT = 5.55, yB = 6.6;
+  const nS = 1024 + 512 * (NC - 1), hop = ((x1 - x0) * 512) / nS, wW = ((x1 - x0) * 1024) / nS;
+  const ev = S_.env, ne = ev.length;
+  let d = "";
+  for (let i = 0; i < ne; i++) d += (i ? "L" : "M") + P(c, x0 + ((x1 - x0) * i) / (ne - 1), yc - A * ev[i]);
+  for (let i = ne - 1; i >= 0; i--) d += "L" + P(c, x0 + ((x1 - x0) * i) / (ne - 1), yc + A * ev[i]);
+  let s = `<path d="${d}Z" fill="${K("onv")}" opacity="0.55"/>`;
+  // columna k: centrada en el centro de su ventana, ancho = salto
+  const cx0 = x0 + hop / 2;
+  s += heat(c, cx0, yT, hop * NC, yB - yT, S_.spec, rampMel);
+  s += tx(c, x0 - 0.05, yT + 0.12, "4 kHz", 9, K("onv"), 'text-anchor="end"') + tx(c, x0 - 0.05, yB, "50 Hz", 9, K("onv"), 'text-anchor="end"');
+  // tapa que se corre una columna por paso: el espectrograma se arma columna por columna
+  const step = `--d:8s;--n:${NC};--tx:${PX_(c.S(hop * NC))};--ty:0px;`;
+  s += `<clipPath id="cpStft"><rect x="${c.X(cx0).toFixed(1)}" y="${c.Y(yT - 0.02).toFixed(1)}" width="${c.S(hop * NC + 0.03).toFixed(1)}" height="${c.S(yB - yT + 0.04).toFixed(1)}"/></clipPath>`;
+  s += `<g clip-path="url(#cpStft)">` + MV("step", step + HID, box_(c, cx0 + hop, yT - 0.02, hop * NC + 0.1, yB - yT + 0.04, 0, K("sch"))) + "</g>";
+  // ventana, flecha y marco de la columna que se calcula ahora
+  let wnd = box_(c, x0, yc - A - 0.06, wW, 2 * A + 0.12, 0.04, K("primary"), 'opacity="0.16"');
+  wnd += path_(curve(c, x0, x0 + wW, yc + A + 0.06, 2 * A + 0.12, (x) => 0.5 - 0.5 * Math.cos(TAU * (x - x0) / wW), 40), K("primary"), 2.5);
+  wnd += seg(c, x0 + wW / 2, yc + A + 0.08, x0 + wW / 2, yT - 0.05, K("primary"), 2);
+  wnd += box_(c, cx0, yT - 0.02, hop, yB - yT + 0.04, 0.01, "none", `stroke="${K("on")}" stroke-width="2"`);
+  s += MV("step", step, wnd);
   return s;
-}, { bg: C.sch, anim: 6, still: 0.6 });
-txt(6.05, 4.42, 6.4, 0.3, "STFT: la campana avanza media ventana; cada posición da una columna", { size: 12, color: C.onv, anim: 6 });
+}, { anim: 6 });
+txt(4.6, 4.47, 8, 0.3, "STFT de un clip real (impresora 3D): la ventana de 1024 muestras avanza 512 y cada posición da una columna", { size: 11, color: C.onv, anim: 6 });
+footer();
+
+// =========================== 7b. Un espectro real ===========================
+slide(`Antes de seguir, espectros de verdad. Son dos clips reales de 10 s de los que se usarán para entrenar el autoencoder (pc/model/data/normal): ${DAT.clips.musica}, los motores tocando una canción, y ${DAT.clips.impresora}, los motores en modo impresora 3D. Son el haz que sale de la placa a 16 kHz, así que ya pasaron por toda la cadena: beamforming, máscara, compuerta y diezmado.
+
+Arriba está el espectro promedio de cada clip, de 0 a 8 kHz, en decibeles respecto a su máximo. Cada nota o cada movimiento es una frecuencia de pasos de un motor, y cada paso es un golpe corto que deja armónicos más arriba. La energía casi toda queda en graves: en la música ${DAT.clip_bandas.musica[0]} % entre 0 y 1 kHz, ${DAT.clip_bandas.musica[1]} % entre 1 y 2, ${DAT.clip_bandas.musica[2]} % entre 2 y 4 y ${DAT.clip_bandas.musica[3]} % entre 4 y 8 kHz; en el modo impresora ${DAT.clip_bandas.impresora[0]}, ${DAT.clip_bandas.impresora[1]}, ${DAT.clip_bandas.impresora[2]} y ${DAT.clip_bandas.impresora[3]} %. Arriba de 2 kHz casi no hay energía en estos clips, y arriba de 4 kHz prácticamente nada: lo que importa del motor cae en las bandas donde la máscara decide.
+
+Abajo, el espectrograma log-mel de cada clip completo: el tiempo va hacia la derecha, la frecuencia hacia arriba en escala mel, que se parece a cómo oímos (más detalle en graves que en agudos), y el color es el nivel. Es el mismo tipo de imagen que recibe el autoencoder. En la música se ven las notas cambiando; en el modo impresora, movimientos que se repiten. La línea que avanza solo marca el tiempo.`);
+header("Conceptos base", "Un espectro real: los motores");
+rect(0.6, 1.85, 12.1, 2.45, C.sch, { r: 0.45, anim: 2 });
+const CLIPC = { musica: C.primary, impresora: C.tertiary };
+svgI("espectro", 0.7, 1.9, 11.9, 2.35, (c) => {
+  const x0 = 1.45, x1 = 12.3, yT = 2.3, yB = 3.5, X = (f) => x0 + (f / 8000) * (x1 - x0), Y = (db) => yT + (-db / 60) * (yB - yT);
+  const bands = [[0, 1000, C.pc], [1000, 2000, "324F7E"], [2000, 4000, C.sc], [4000, 8000, C.tc]];
+  let s = "";
+  bands.forEach(([a, b, col], i) => {
+    s += box_(c, X(a), yT, X(b) - X(a), yB - yT, 0.02, "#" + col, 'opacity="0.55"');
+    s += `<text x="${c.X((X(a) + X(b)) / 2).toFixed(1)}" y="${c.Y(4.08).toFixed(1)}" font-family="Google Sans" font-size="22" font-weight="700" text-anchor="middle"><tspan fill="${K("primary")}">${DAT.clip_bandas.musica[i].toFixed(1)} %</tspan><tspan fill="${K("onv")}"> · </tspan><tspan fill="${K("tertiary")}">${DAT.clip_bandas.impresora[i].toFixed(1)} %</tspan></text>`;
+  });
+  for (const k of ["impresora", "musica"]) {
+    let d = "";
+    DAT.clip_espectro[k].forEach((db, i) => (d += (i ? "L" : "M") + P(c, X((i + 0.5) * 50), Y(db))));
+    s += path_(d, "#" + CLIPC[k], 2.6);
+  }
+  s += seg(c, x0, yB, x1, yB, K("ov"), 2);
+  for (const f of [0, 1, 2, 4, 8]) s += tx(c, X(f * 1000) - 0.06, yB + 0.2, String(f), 10, K("onv"), 'font-family="Google Sans Code"');
+  for (const db of [0, -30, -60]) s += tx(c, x0 - 0.45, Y(db) + 0.05, String(db), 10, K("onv"), 'font-family="Google Sans Code"');
+  return s;
+}, { anim: 2 });
+txt(0.95, 1.92, 11.5, 0.3, [{ t: "espectro promedio (dB) · kHz · % = energía de cada banda · " }, { t: "música", color: C.primary, bold: true }, { t: " · " }, { t: "impresora 3D", color: C.tertiary, bold: true }], { size: 11, color: C.onv, anim: 3 });
+const melClip = (k, x, lbl, g) => {
+  rect(x, 4.45, 5.95, 2.3, C.sch, { r: 0.45, anim: g });
+  svgI("mel_" + k, x + 0.1, 4.5, 5.75, 2.2, (c) => {
+    const M = DAT.clip_logmel[k], x0 = x + 0.75, x1 = x + 5.75, yT = 4.85, yB = 6.6;
+    let s = heat(c, x0, yT, x1 - x0, yB - yT, M, rampMel);
+    s += tx(c, x0 - 0.06, yT + 0.12, "8 kHz", 9, K("onv"), 'text-anchor="end"') + tx(c, x0 - 0.06, yB, "50 Hz", 9, K("onv"), 'text-anchor="end"');
+    s += `<clipPath id="cpMel${k}"><rect x="${c.X(x0)}" y="${c.Y(yT)}" width="${c.S(x1 - x0)}" height="${c.S(yB - yT)}"/></clipPath>`;
+    return s + `<g clip-path="url(#cpMel${k})">` + MV("slide", `--d:8s;--tx:${PX_(c.S(x1 - x0))};--ty:0px;${HID}`, seg(c, x0, yT, x0, yB, K("on"), 2.5)) + "</g>";
+  }, { anim: g });
+  txt(x + 0.3, 4.5, 5.5, 0.3, lbl, { size: 11, color: C.onv, anim: g });
+};
+melClip("musica", 0.6, [{ t: "Música", bold: true, color: C.primary }, { t: " · log-mel de los 10 s (64 bandas mel)" }], 4);
+melClip("impresora", 6.75, [{ t: "Impresora 3D", bold: true, color: C.tertiary }, { t: " · log-mel de los 10 s (64 bandas mel)" }], 5);
 footer();
 
 // =========================== 8. Llegada a destiempo ===========================
@@ -422,24 +557,21 @@ El adelanto de cada micrófono se calcula como el producto punto entre su posici
 En números: entre dos micrófonos de un mismo lado, a 102 mm, el máximo es 0.30 ms, que a 48 kHz son 14.3 muestras. En diagonal, a 144 mm, son 0.42 ms o 20.2 muestras. Son diferencias pequeñísimas: por eso hace falta muestrear los cuatro con el mismo reloj. El DOA busca retardos hasta ±24 muestras, que cubren la diagonal con margen.`);
 header("El mecanismo", "Por qué el sonido llega a destiempo");
 rect(0.6, 1.85, 6.4, 4.9, C.sch, { r: 0.45, anim: 2 });
-anim("destiempo", 0.7, 1.95, 6.2, 4.7, (t, c) => {
-  const cx = 3.8, cy = 3.35, h = 0.95;
-  let s = planeWave(c, cx, cy, h, 45, t, { reach: 1.9, fronts: 2 });
-  // línea de tiempo: el frente que entra en el tercio central del recorrido
-  const [ux, uy] = dirS(45), vx = -ux, vy = -uy;
-  const mics = [[cx - h, cy - h], [cx + h, cy - h], [cx - h, cy + h], [cx + h, cy + h]];
-  const proj = mics.map(([x, y]) => (x - cx) * vx + (y - cy) * vy);
-  const tl0 = 1.6, tl1 = 6.6, y0 = 5.3;
+svgI("destiempo", 0.7, 1.95, 6.2, 4.7, (c) => {
+  const cx = 3.8, cy = 3.35, h = 0.95, reach = 1.9, T = 4, n = 2;
+  let s = `<clipPath id="cpDest"><rect x="${c.X(0.8)}" y="${c.Y(2.05)}" width="${c.S(6.0)}" height="${c.S(2.95)}" rx="${c.S(0.3)}"/></clipPath>`;
+  s += waveMotion(c, cx, cy, h, 45, { reach, T, n, clipId: "cpDest", L: 2.5 });
+  s += planeWave(c, cx, cy, h, 45, 0.62, { reach, fronts: 2, clip: 'clip-path="url(#cpDest)"' });
+  // línea de tiempo: llegada real a cada micrófono (adelanto en muestras respecto al centro)
+  const advS = DAT.adv45_muestras, tl0 = 1.6, tl1 = 6.6, y0 = 5.3, xT = (a) => 4.1 - a * 0.2;
   s += seg(c, tl0, y0 + 0.95, tl1, y0 + 0.95, K("ov"), 2);
-  proj.forEach((p, i) => {
-    const y = y0 + i * 0.22, xT = tl0 + 0.5 + (p + 1.4) * 1.45;
-    s += tx(c, 1.05, y + 0.07, `mic ${i + 1}`, 10, K("onv"));
-    s += seg(c, tl0, y, tl1, y, K("ov"), 1.5, 'opacity="0.5"');
-    const sk = -1.9 + fr(t) * 3.8, passed = sk >= p;
-    s += dot(c, xT, y, 0.07, passed ? K("primary") : K("ov"));
+  advS.forEach((a, i) => {
+    const y = y0 + i * 0.22;
+    s += tx(c, 1.05, y + 0.07, `mic ${i + 1}`, 10, K("onv")) + seg(c, tl0, y, tl1, y, K("ov"), 1.5, 'opacity="0.5"');
+    s += dot(c, xT(a), y, 0.07, K("primary")) + tx(c, xT(a) + 0.12, y + 0.06, `${a > 0 ? "+" : ""}${a.toFixed(1)}`, 9, K("onv"), 'font-family="Google Sans Code"');
   });
   return s;
-}, { bg: C.sch, anim: 2, still: 0.62 });
+}, { anim: 2 });
 txt(0.95, 2.0, 3.0, 0.35, "fuente a 45°", { size: 13, color: C.onv, anim: 3 });
 txt(7.3, 1.9, 5.4, 0.4, "Onda plana", { size: 19, bold: true, anim: 3 });
 txt(7.3, 2.3, 5.4, 0.7, "Una fuente lejana llega con frentes rectos y paralelos. El micrófono más cercano la oye primero.", { size: 14, color: C.onv, ls: 1.05, anim: 3 });
@@ -466,27 +598,27 @@ PHAT, transformación de fase, significa dividir cada bin entre su magnitud y qu
 Un detalle de eficiencia: como el retardo físico nunca pasa de ±24 muestras, el GCC se evalúa solo en esos 49 retardos, sin calcular una transformada inversa completa.`);
 header("DOA", "Comparar un par: GCC-PHAT");
 rect(0.6, 1.85, 6.6, 4.9, C.sch, { r: 0.45, anim: 2 });
-anim("gcc", 0.7, 1.95, 6.4, 4.7, (t, c) => {
-  const x0 = 1.0, x1 = 6.8, true_ = 0.55;
-  const pulse = (x) => Math.exp(-((x - 3.6) ** 2) / 0.18) * Math.sin(TAU * (x - 3.6) * 1.6);
-  const lag = -1.2 + fr(t) * 2.4;
-  let s = tx(c, 1.0, 2.25, "mic i", 11, K("onv")) + path_(curve(c, x0, x1, 2.65, 0.5, pulse, 200), K("primary"), 4);
-  s += tx(c, 1.0, 3.3, "mic j (llega después)", 11, K("onv")) + path_(curve(c, x0, x1, 3.7, 0.5, (x) => pulse(x - true_), 200), K("tertiary"), 4);
-  s += path_(curve(c, x0, x1, 2.65, 0.5, (x) => pulse(x - lag), 200), K("on"), 2.5, 'opacity="0.45" stroke-dasharray="6 5"');
-  // correlación hasta el retardo actual
-  const gx0 = 1.3, gx1 = 6.5, gy = 5.95, xl = (l) => gx0 + ((l + 1.2) / 2.4) * (gx1 - gx0);
-  const corr = (l) => Math.exp(-((l - true_) ** 2) / 0.05) * Math.cos(TAU * (l - true_) * 1.6) * 0.95;
-  s += seg(c, gx0, gy, gx1, gy, K("ov"), 2) + seg(c, xl(0), gy - 1.05, xl(0), gy + 0.1, K("ov"), 1.5, 'stroke-dasharray="5 5"');
-  let d = "";
-  for (let i = 0; i <= 120; i++) { const l = -1.2 + (i / 120) * 2.4; if (l > lag) break; d += (i ? "L" : "M") + P(c, xl(l), gy - 0.9 * corr(l)); }
-  if (d) s += path_(d, K("primary"), 4);
-  s += dot(c, xl(lag), gy - 0.9 * corr(lag), 0.07, K("on"));
-  if (lag > true_) s += dot(c, xl(true_), gy - 0.9 * corr(true_), 0.1, K("tertiary"));
-  s += tx(c, gx0, gy + 0.32, "−24", 10, K("onv"), 'font-family="Google Sans Code"') + tx(c, gx1 - 0.25, gy + 0.32, "+24", 10, K("onv"), 'font-family="Google Sans Code"');
-  s += tx(c, xl(0) - 0.05, gy + 0.32, "0", 10, K("onv"), 'font-family="Google Sans Code"');
+svgI("gcc", 0.7, 1.95, 6.4, 4.7, (c) => {
+  const G = DAT.gcc, names = ["1–2", "1–3", "1–4", "2–3", "2–4", "3–4"];
+  let s = "";
+  G.curvas.forEach((cv, p) => {
+    const col = p % 2, row = Math.floor(p / 2), x0 = 0.95 + col * 3.05, x1 = x0 + 2.7, yb = 2.95 + row * 1.35, Hh = 0.75;
+    const xl = (l) => x0 + ((l + 24) / 48) * (x1 - x0);
+    s += seg(c, x0, yb, x1, yb, K("ov"), 2) + seg(c, xl(0), yb - Hh - 0.05, xl(0), yb + 0.05, K("ov"), 1.2, 'stroke-dasharray="4 4"');
+    s += seg(c, xl(G.esperado[p]), yb - Hh - 0.05, xl(G.esperado[p]), yb + 0.05, K("tertiary"), 2.5);
+    let d = "";
+    cv.forEach((v, i) => (d += (i ? "L" : "M") + P(c, xl(i - 24), yb - Hh * Math.max(-0.3, v))));
+    s += path_(d, K("primary"), 3.5);
+    const ip = cv.indexOf(Math.max(...cv));
+    s += dot(c, xl(ip - 24), yb - Hh * cv[ip], 0.06, K("on"));
+    s += tx(c, x0, yb - Hh - 0.12, `par ${names[p]}`, 11, K("on"), 'font-weight="700"');
+    s += tx(c, x1 - 1.35, yb - Hh - 0.12, `pico en ${ip - 24 > 0 ? "+" : ""}${ip - 24}`, 10, K("onv"), 'font-family="Google Sans Code"');
+    s += `<clipPath id="cpG${p}"><rect x="${c.X(x0)}" y="${c.Y(yb - Hh - 0.05)}" width="${c.S(x1 - x0)}" height="${c.S(Hh + 0.1)}"/></clipPath>`;
+    s += `<g clip-path="url(#cpG${p})">` + MV("slide", `--d:4s;--tx:${PX_(c.S(x1 - x0))};--ty:0px;${HID}`, seg(c, x0, yb - Hh, x0, yb, K("on"), 2, 'opacity="0.6"')) + "</g>";
+  });
   return s;
-}, { bg: C.sch, anim: 2, still: 0.8 });
-txt(0.95, 4.35, 6.0, 0.3, "correlación según el retardo probado (muestras): el pico es el retardo real", { size: 12, color: C.onv, anim: 3 });
+}, { anim: 2 });
+txt(0.95, 6.32, 6.1, 0.35, "GCC-PHAT de los 6 pares, de −24 a +24 muestras (simulación: fuente a 120°; morado = retardo esperado)", { size: 11, color: C.onv, anim: 3 });
 const steps9 = [
   ["Correlación cruzada", "cuánto se parecen las dos señales si una se retrasa l muestras. El pico dice el retardo."],
   ["En frecuencia: GCC", "FFT de 2048 con Hann; por bin, Xᵢ · Xⱼ* (un espectro por el conjugado del otro)."],
@@ -513,22 +645,22 @@ La confianza es el pico dividido entre seis: vale 1 si los seis pares coinciden 
 
 En la prueba en la PC con fuentes simuladas, el error máximo fue de 1.79 grados, y con solo ruido la confianza fue 0.09, muy por debajo del umbral.`);
 header("DOA", "Juntar los 6 pares: SRP-PHAT");
-anim("srp", 0.6, 1.8, 5.2, 5.2, (t, c) => {
-  const cx = 3.2, cy = 4.4, R = 2.2, peak = 125, a = t * 360;
-  const Pw = (deg) => { let d = Math.abs(deg - peak) % 360; if (d > 180) d = 360 - d; return 0.22 + 0.78 * Math.exp(-(d * d) / 300) + 0.12 * Math.exp(-((d - 95) ** 2) / 200); };
+svgI("srp", 0.6, 1.8, 5.2, 5.2, (c) => {
+  const cx = 3.2, cy = 4.4, R = 2.2, Pv = DAT.srp.P, mn = Math.min(...Pv), mx = Math.max(...Pv), pk = DAT.srp.pico;
+  const rr = (v) => R * (0.25 + 0.75 * (v - mn) / (mx - mn));
   let s = `<circle cx="${c.X(cx)}" cy="${c.Y(cy)}" r="${c.S(R)}" fill="none" stroke="${K("ov")}" stroke-width="3" stroke-dasharray="10 9"/>`;
-  s += `<circle cx="${c.X(cx)}" cy="${c.Y(cy)}" r="${c.S(R * 0.5)}" fill="none" stroke="${K("ov")}" stroke-width="2" opacity="0.6"/>`;
-  const h = 0.55, mics = [[cx - h, cy - h], [cx + h, cy - h], [cx - h, cy + h], [cx + h, cy + h]];
-  for (let i = 0; i < 4; i++) for (let j = i + 1; j < 4; j++) s += seg(c, mics[i][0], mics[i][1], mics[j][0], mics[j][1], K("ov"), 2, 'opacity="0.7"');
+  s += `<circle cx="${c.X(cx)}" cy="${c.Y(cy)}" r="${c.S(R * 0.25)}" fill="none" stroke="${K("ov")}" stroke-width="2" opacity="0.6"/>`;
+  s += MV("spin", `--d:4s;${ORG(c, cx, cy)}${HID}`, seg(c, cx, cy, cx - R * 1.03, cy, K("tertiary"), 3, 'opacity="0.55"'));
   let d = "";
-  for (let g = 0; g <= Math.floor(a); g++) { const [x, y] = dirS(g); const r = R * (0.4 + 0.6 * Pw(g)); d += (g ? "L" : "M") + P(c, cx + x * r, cy + y * r); }
-  if (d) s += path_(d, K("primary"), 5);
-  const [rx, ry] = dirS(a);
-  s += seg(c, cx, cy, cx + rx * R * 1.05, cy + ry * R * 1.05, K("tertiary"), 3, 'opacity="0.8"');
-  mics.forEach(([x, y], i) => (s += micG(c, x, y, 0.17, String(i + 1))));
-  if (a >= peak) { const [px, py] = dirS(peak), rp = R * (0.4 + 0.6 * Pw(peak)); s += dot(c, cx + px * rp, cy + py * rp, 0.12, K("tertiary")) + tx(c, cx + px * rp - 0.75, cy + py * rp - 0.2, "pico = DOA", 12, K("on"), 'font-weight="700"'); }
+  Pv.forEach((v, g) => { const [x, y] = dirS(g); d += (g ? "L" : "M") + P(c, cx + x * rr(v), cy + y * rr(v)); });
+  s += `<path d="${d}Z" fill="${K("pc")}" fill-opacity="0.35" stroke="${K("primary")}" stroke-width="4"/>`;
+  const h = 0.4, mics = [[cx - h, cy - h], [cx + h, cy - h], [cx - h, cy + h], [cx + h, cy + h]];
+  mics.forEach(([x, y], i) => (s += micG(c, x, y, 0.14, String(i + 1))));
+  const [px, py] = dirS(pk);
+  s += MV("glow", "--d:2s;--o0:0.5;", dot(c, cx + px * rr(Pv[pk]), cy + py * rr(Pv[pk]), 0.12, K("tertiary")));
+  s += tx(c, cx + px * rr(Pv[pk]) - 1.55, cy + py * rr(Pv[pk]) - 0.05, `pico = DOA (${pk}°)`, 12, K("on"), 'font-weight="700"');
   return s;
-}, { anim: 2, still: 0.75 });
+}, { anim: 2 });
 txt(5.95, 1.85, 6.75, 1.2, "Para cada uno de los 360 ángulos (de 1° en 1°): el retardo que tendría cada par, el valor de su GCC en ese retardo y la suma de los 6.", { size: 15, color: C.on, ls: 1.08, anim: 3 });
 txt(5.95, 3.05, 6.75, 0.75, "El ángulo con la suma más alta es el DOA; una parábola entre el pico y sus vecinos afina por debajo de 1°.", { size: 15, color: C.onv, ls: 1.08, anim: 4 });
 rect(5.95, 4.0, 3.25, 1.45, C.pc, { r: 0.4, anim: 5 });
@@ -537,7 +669,7 @@ txt(6.2, 4.65, 2.9, 0.7, "confianza: 1 si los 6 pares coinciden", { size: 13, co
 rect(9.35, 4.0, 3.35, 1.45, C.sch, { r: 0.4, anim: 6 });
 txt(9.6, 4.08, 3.0, 1.3, [{ t: "Válido", bold: true, size: 16, br: true }, { t: "confianza ≥ 0.30 y nivel ≥ −70 dBFS" }], { size: 13, color: C.on, ls: 1.05, anim: 6 });
 txt(5.95, 5.6, 6.75, 0.7, [{ t: "dBFS: ", bold: true }, { t: "decibeles respecto al máximo que el sistema puede representar (0 dBFS)." }], { size: 13, color: C.onv, ls: 1.05, anim: 7 });
-txt(5.95, 6.3, 6.75, 0.45, "Prueba en la PC: error máximo 1.79°; con solo ruido, confianza 0.09.", { size: 13, color: C.outline, anim: 8 });
+txt(5.95, 6.3, 6.75, 0.45, `Gráfica: simulación con fuente a 120° (pico en ${DAT.srp.pico}°, confianza ${DAT.srp.conf}). En test_host: error máximo 1.79°; solo ruido, 0.09.`, { size: 12, color: C.outline, anim: 8 });
 footer();
 
 // =========================== 11. Dentro o fuera del arco ===========================
@@ -547,19 +679,16 @@ Un bloque se marca como fuera cuando el DOA es válido y su ángulo cae fuera de
 
 Para que el detector no quede ciego sin avisar, el M7 guarda un bit por bloque de los últimos 64 bloques, que son unos 2 segundos: 1 si el bloque estuvo fuera. Si más de 32 de esos bits están en 1, es decir más de la mitad, se levanta la bandera de interferencia. Abajo se ve ese registro: los bits entran por la derecha y salen por la izquierda.`);
 header("DOA", "¿Dentro o fuera del arco?");
-anim("arco", 0.6, 1.8, 5.2, 5.2, (t, c) => {
-  const cx = 3.2, cy = 4.4, R = 2.1, focus = 90, ap = 60;
-  const doaDeg = 90 + 110 * Math.sin(TAU * t);
-  const inside = Math.abs(doaDeg - focus) <= ap / 2;
-  const [ax, ay] = dirS(focus - ap / 2), [bx, by] = dirS(focus + ap / 2);
+svgI("arco", 0.6, 1.8, 5.2, 5.2, (c) => {
+  const cx = 3.2, cy = 4.4, R = 2.1;
+  const [ax, ay] = dirS(60), [bx, by] = dirS(120);
   let s = `<circle cx="${c.X(cx)}" cy="${c.Y(cy)}" r="${c.S(R)}" fill="none" stroke="${K("ov")}" stroke-width="3" stroke-dasharray="10 9"/>`;
   s += `<path d="M${P(c, cx, cy)}L${P(c, cx + ax * R, cy + ay * R)}A${c.S(R)},${c.S(R)} 0 0 1 ${P(c, cx + bx * R, cy + by * R)}Z" fill="${K("pc")}"/>`;
-  const [dx, dy] = dirS(doaDeg);
-  s += seg(c, cx, cy, cx + dx * R * 0.92, cy + dy * R * 0.92, inside ? K("primary") : K("outline"), 7);
-  s += dot(c, cx + dx * R * 0.92, cy + dy * R * 0.92, 0.13, inside ? K("primary") : K("outline"));
-  s += dot(c, cx, cy, 0.09, K("on"));
-  return s;
-}, { anim: 2, still: 0.05 });
+  const arrow = seg(c, cx, cy, cx, cy - R * 0.92, K("on"), 7) + dot(c, cx, cy - R * 0.92, 0.13, K("on"));
+  s += ST(`<g transform="rotate(60 ${c.X(cx)} ${c.Y(cy)})">${arrow}</g>`);
+  s += MV("swing", `--d:4s;--a0:-110deg;--a1:110deg;${ORG(c, cx, cy)}${HID}`, arrow);
+  return s + dot(c, cx, cy, 0.09, K("on"));
+}, { anim: 2 });
 label(2.1, 2.0, 2.2, 0.4, "enfoque ± apertura/2", { size: 13, bold: true, color: C.opc, anim: 3 });
 txt(5.95, 1.85, 6.75, 0.4, "Enfoque y apertura", { size: 19, bold: true, anim: 3 });
 txt(5.95, 2.27, 6.75, 0.75, "Los elige el usuario en la pantalla; por defecto 90° (frente) y 60°: el arco va de 60° a 120°.", { size: 14, color: C.onv, ls: 1.05, anim: 3 });
@@ -568,16 +697,16 @@ txt(5.95, 3.52, 6.75, 0.45, "El DOA es válido y su ángulo cae fuera del arco."
 rect(5.95, 4.2, 6.75, 2.55, C.sch, { r: 0.4, anim: 5 });
 txt(6.25, 4.3, 6.2, 0.4, "Bandera de interferencia", { size: 17, bold: true, anim: 5 });
 txt(6.25, 4.7, 6.2, 0.7, "Un bit por bloque de los últimos 64 (≈ 2 s). Si más de 32 son «fuera», avisa.", { size: 13, color: C.onv, ls: 1.05, anim: 5 });
-anim("bits", 6.2, 5.45, 6.25, 1.15, (t, c) => {
-  const n = 64, w = 6.05 / n, shift = Math.floor(t * 32);
-  const bit = (k) => { const v = Math.sin(k * 12.9898) * 43758.5453; const r = v - Math.floor(v); const phase = (k % 64) / 64; return r < 0.25 + 0.6 * (0.5 - 0.5 * Math.cos(TAU * phase)); };
-  let s = "", ones = 0;
-  for (let i = 0; i < n; i++) { const b = bit(i + shift); ones += b; s += box_(c, 6.3 + i * w, 5.55, w * 0.78, 0.38, 0.02, b ? K("tertiary") : K("ov")); }
-  const flag = ones > 32;
-  s += box_(c, 6.3, 6.07, 2.7, 0.42, 0.21, flag ? K("anomC") : K("schh"));
-  s += tx(c, 6.45, 6.36, flag ? `interferencia (${ones} de 64)` : `normal (${ones} de 64)`, 12, flag ? K("anomT") : K("on"), 'font-weight="700"');
-  return s;
-}, { bg: C.sch, anim: 6, loop: 8, fps: 8, still: 0.3 });
+svgI("bits", 6.2, 5.45, 6.25, 1.15, (c) => {
+  const n = 64, w = 6.05 / n;
+  const bit = (k) => { const v = Math.sin(k * 12.9898) * 43758.5453; const r = v - Math.floor(v); return r < 0.25 + 0.6 * (0.5 - 0.5 * Math.cos(TAU * (k % 64) / 64)); };
+  let cells = "";
+  for (let i = 0; i < 2 * n; i++) cells += box_(c, 6.3 + i * w, 5.55, w * 0.78, 0.38, 0.02, bit(i % n) ? K("tertiary") : K("ov"));
+  let s = `<clipPath id="cpBits"><rect x="${c.X(6.3)}" y="${c.Y(5.5)}" width="${c.S(6.05)}" height="${c.S(0.5)}"/></clipPath>`;
+  s += `<g clip-path="url(#cpBits)">` + MV("slide", `--d:8s;--tx:${PX_(-c.S(6.05))};--ty:0px;`, cells) + "</g>";
+  s += box_(c, 6.3, 6.07, 3.4, 0.42, 0.21, K("anomC"));
+  return s + tx(c, 6.45, 6.36, "más de 32 de 64 → interferencia", 12, K("anomT"), 'font-weight="700"');
+}, { anim: 6 });
 footer();
 
 // =========================== 12. Beamforming ===========================
@@ -590,30 +719,63 @@ Para un sonido de otra dirección esos mismos retardos no lo alinean: queda desf
 Los retardos son números enteros de muestras: se recalculan solo cuando cambia el enfoque.`);
 header("Beamforming", "Retrasar y sumar (delay-and-sum)");
 rect(0.6, 1.85, 7.5, 4.9, C.sch, { r: 0.45, anim: 2 });
-anim("delaysum", 0.7, 1.95, 7.3, 4.7, (t, c) => {
-  const x0 = 1.8, x1 = 7.8, early = 0.7; // 14 muestras ≈ 0.7 in en el dibujo
-  const pk = (x) => Math.exp(-((x - 4.0) ** 2) / 0.09) * Math.sin(TAU * (x - 4.0) * 2.3);
-  const u = smooth(clamp((fr(t) - 0.25) / 0.3, 0, 1)); // 0: crudo, 1: alineado
-  const rows = [[1, -early, "primary"], [2, -early, "primary"], [3, 0, "tertiary"], [4, 0, "tertiary"]];
+svgI("delaysum", 0.7, 1.95, 7.3, 4.7, (c) => {
+  const pk = (x, x0) => Math.exp(-((x - x0) ** 2) / 0.05) * Math.sin(TAU * (x - x0) * 3.2);
+  const early = 0.42;   // 14 muestras en el dibujo
+  const offs = [-early, -early, 0, 0], cols = ["primary", "primary", "tertiary", "tertiary"];
   let s = "";
-  rows.forEach(([n, off, col], i) => {
-    const y = 2.35 + i * 0.68, o = off * (1 - u);
-    s += tx(c, 0.95, y + 0.06, `mic ${n}`, 11, K("onv"));
-    s += path_(curve(c, x0, x1, y, 0.26, (x) => pk(x - o), 220), K(col), 3.5);
+  [[1.85, 4.2, false, "tal como llegan"], [4.75, 7.85, true, "alineados (+14, +14, 0, 0)"]].forEach(([a, b, al, title]) => {
+    const mid = (a + b) / 2 + 0.25;
+    s += tx(c, a, 2.2, title, 12, K(al ? "primary" : "onv"), 'font-weight="700"');
+    offs.forEach((o, i) => {
+      const y = 2.6 + i * 0.6, oo = al ? 0 : o;
+      if (a < 2.5) s += tx(c, 0.95, y + 0.06, `mic ${i + 1}`, 11, K("onv"));
+      s += path_(curve(c, a, b, y, 0.22, (x) => pk(x - oo, mid), 160), K(cols[i]), 3);
+    });
+    const sum = (x) => offs.reduce((acc, o) => acc + pk(x - (al ? 0 : o), mid), 0) / 4;
+    const sp = path_(curve(c, a, b, 5.55, 0.65, sum, 200), K("on"), 4.5);
+    s += al ? MV("glow", "--d:2s;--o0:0.6;", sp) : sp;
   });
-  s += seg(c, 0.95, 5.0, 7.8, 5.0, K("ov"), 2, 'stroke-dasharray="6 6"');
-  const sum = (x) => rows.reduce((a, [, off]) => a + pk(x - off * (1 - u)), 0) / 4;
+  s += seg(c, 0.95, 4.95, 7.85, 4.95, K("ov"), 2, 'stroke-dasharray="6 6"');
   s += tx(c, 0.95, 5.6, "promedio", 11, K("on"), 'font-weight="700"');
-  s += path_(curve(c, x0, x1, 5.55, 0.5, sum, 260), K("on"), 4.5);
-  s += tx(c, 5.8, 2.15, u < 0.5 ? "tal como llegan" : "alineados", 12, K(u < 0.5 ? "onv" : "primary"), 'font-weight="700"');
+  s += seg(c, 4.45, 2.15, 4.45, 6.4, K("ov"), 1.5);
   return s;
-}, { bg: C.sch, anim: 2, still: 0.85 });
+}, { anim: 2 });
 txt(8.4, 1.9, 4.3, 1.3, "Se retrasa cada micrófono lo justo para alinear lo que viene del enfoque, y se promedian los 4.", { size: 15, color: C.on, ls: 1.08, anim: 3 });
 rect(8.4, 3.15, 4.3, 1.5, C.pc, { r: 0.4, anim: 4 });
 txt(8.65, 3.22, 3.85, 1.38, [{ t: "Enfoque 90° (frente): ", bold: true }, { t: "1 y 2 oyen 14 muestras antes → se retrasan 14; 3 y 4, nada." }], { size: 13, color: C.opc, valign: "middle", ls: 1.05, anim: 4 });
 txt(8.4, 4.8, 4.3, 0.95, "Otra dirección: los mismos retardos no la alinean y al promediar se cancela en parte.", { size: 14, color: C.onv, ls: 1.05, anim: 5 });
 txt(8.4, 5.75, 1.7, 0.7, "6 dB", { font: F.h, size: 32, bold: true, color: C.primary, anim: 6 });
 txt(10.05, 5.78, 2.65, 0.8, "máximo contra ruido difuso (10·log₁₀ 4)", { size: 12, color: C.onv, ls: 1.05, valign: "middle", anim: 6 });
+footer();
+
+// =========================== 12b. Patrón polar ===========================
+slide(`¿Qué tanto escucha el haz en cada dirección? Eso lo dice el patrón polar: para un tono de cierta frecuencia que llega desde cada ángulo, cuánto sale en el haz, en decibeles respecto a lo que entra. Estas cuatro gráficas están calculadas con la geometría real del arreglo (102 mm) y los retardos enteros que usa el firmware, apuntando al frente, 90°. El arco azul es el de interés, 60° a 120°. Los anillos son 0, −10 y −20 dB.
+
+A 500 Hz el patrón es casi un círculo: el haz deja pasar casi igual lo que venga de cualquier lado. Es lo que vimos con la longitud de onda: 69 cm contra un arreglo de 10 cm.
+
+A 1 y 2 kHz aparece un lóbulo hacia el frente: lo de atrás y los lados baja varios decibeles.
+
+A 3 kHz aparecen lóbulos grandes en otras direcciones: es el aliasing espacial. Algunas direcciones de fuera del arco pasan casi tan fuerte como el frente.
+
+Por eso el beamforming ayuda, pero no decide: quien realmente quita lo de fuera son la máscara y la compuerta.`);
+header("Beamforming", "Patrón polar del beamforming");
+[["500", "500 Hz"], ["1000", "1 kHz"], ["2000", "2 kHz"], ["3000", "3 kHz"]].forEach(([k, lbl], i) => {
+  const x = 0.6 + i * 3.05;
+  rect(x, 1.85, 2.9, 3.35, C.sch, { r: 0.4, anim: 2 + i });
+  svgI("patron" + k, x + 0.05, 2.25, 2.8, 2.9, (c) => polarDb(c, x + 1.45, 3.7, 1.25, DAT.patron[k], 2, K(i === 3 ? "tertiary" : "primary")), { anim: 2 + i });
+  txt(x + 0.25, 1.92, 2.4, 0.35, lbl, { size: 16, bold: true, color: i === 3 ? C.tertiary : C.on, anim: 2 + i });
+});
+const cards12b = [
+  ["500 Hz: casi un círculo", "λ ≈ 69 cm, mucho mayor que el arreglo: no distingue direcciones."],
+  ["1–2 kHz: un lóbulo al frente", "lo de atrás y los lados baja varios dB."],
+  ["3 kHz: lóbulos fuera del arco", "aliasing espacial: algunas direcciones de fuera pasan casi enteras."],
+];
+cards12b.forEach(([t, d], i) => {
+  const x = 0.6 + i * 4.1;
+  rect(x, 5.4, 3.9, 1.35, i === 2 ? C.tc : C.schh, { r: 0.35, anim: 6 + i });
+  txt(x + 0.25, 5.47, 3.45, 1.22, [{ t: t, bold: true, br: true }, { t: d }], { size: 13, color: i === 2 ? C.otc : C.on, ls: 1.05, valign: "middle", anim: 6 + i });
+});
 footer();
 
 // =========================== 13. Límites y aliasing espacial ===========================
@@ -627,24 +789,35 @@ Con 102 mm entre micrófonos, eso empieza en c / 2d, alrededor de 1.7 kHz. Por e
 header("Beamforming", "Los límites de un arreglo de 10 cm");
 rect(0.6, 1.85, 5.95, 4.9, C.sch, { r: 0.45, anim: 2 });
 txt(0.95, 2.0, 5.3, 0.4, "Graves: casi no filtra", { size: 19, bold: true, anim: 2 });
-anim("graves", 0.75, 2.5, 5.65, 2.3, (t, c) => {
-  const x0 = 0.9, x1 = 6.3, yc = 3.65, lam = 5.2;
-  const f = (x) => Math.sin(TAU * ((x - x0) / lam - t));
-  let s = path_(curve(c, x0, x1, yc, 0.8, f, 200), K("primary"), 4);
-  for (const xm of [3.1, 3.1 + 0.39]) s += seg(c, xm, yc - 1.0, xm, yc + 1.0, K("ov"), 1.5, 'stroke-dasharray="5 5"') + dot(c, xm, yc - 0.8 * f(xm), 0.1, K("on"));
+svgI("graves", 0.75, 2.5, 5.65, 2.3, (c) => {
+  const x0 = 0.9, x1 = 6.3, yc = 3.65, lam = 5.2, A = 0.8, T = 4;
+  let s = `<clipPath id="cpGr"><rect x="${c.X(x0)}" y="${c.Y(2.6)}" width="${c.S(x1 - x0)}" height="${c.S(2.1)}"/></clipPath><g clip-path="url(#cpGr)">`;
+  s += MV("slide", `--d:${T}s;--tx:${PX_(c.S(lam))};--ty:0px;`, path_(curve(c, x0 - lam, x1, yc, A, (x) => Math.sin(TAU * (x - x0) / lam), 300), K("primary"), 4)) + "</g>";
+  for (const xm of [3.1, 3.1 + 0.39]) {
+    const ph = TAU * (xm - x0) / lam;      // y(t) = yc − A·sin(ph − 2πt/T); el punto se dibuja en su lugar en t = 0
+    s += seg(c, xm, yc - 1.0, xm, yc + 1.0, K("ov"), 1.5, 'stroke-dasharray="5 5"');
+    s += `<g class="mv mv-kf" style="${sineKF(c.S(A), -ph, T, c.S(A * Math.sin(ph)))}">${dot(c, xm, yc - A * Math.sin(ph), 0.1, K("on"))}</g>`;
+  }
   return s;
-}, { bg: C.sch, anim: 3, still: 0.2 });
+}, { anim: 3 });
 txt(0.95, 4.85, 5.3, 1.8, "A 250 Hz, λ = 1.37 m: los micrófonos (puntos blancos, a 102 mm) ven casi el mismo punto de la onda venga de donde venga. Debajo de ~1 kHz el arreglo casi no filtra.", { size: 13, color: C.onv, ls: 1.06, anim: 4 });
 rect(6.75, 1.85, 5.95, 4.9, C.sch, { r: 0.45, anim: 5 });
 txt(7.1, 2.0, 5.3, 0.4, "Agudos: aliasing espacial", { size: 19, bold: true, anim: 5 });
-anim("aliasing", 6.9, 2.5, 5.65, 2.3, (t, c) => {
-  const xa = 8.3, d = 2.0, yc = 3.65, k1 = 1.2 * Math.PI / d, k2 = (1.2 * Math.PI - TAU) / d;
-  const wA = (x) => Math.cos(TAU * t - k1 * (x - xa)), wB = (x) => Math.cos(TAU * t - k2 * (x - xa));
-  let s = path_(curve(c, 7.05, 12.45, yc, 0.8, wA, 220), K("primary"), 4);
-  s += path_(curve(c, 7.05, 12.45, yc, 0.8, wB, 220), K("tertiary"), 4, 'opacity="0.9"');
-  for (const xm of [xa, xa + d]) s += seg(c, xm, yc - 1.0, xm, yc + 1.0, K("ov"), 1.5, 'stroke-dasharray="5 5"') + dot(c, xm, yc - 0.8 * wA(xm), 0.12, K("on"));
+svgI("aliasing", 6.9, 2.5, 5.65, 2.3, (c) => {
+  const xa = 8.3, d = 2.0, yc = 3.65, A = 0.8, T = 4, x0 = 7.05, x1 = 12.45;
+  const k1 = 1.2 * Math.PI / d, k2 = (1.2 * Math.PI - TAU) / d, l1 = TAU / k1, l2 = TAU / Math.abs(k2);
+  let s = `<clipPath id="cpAl"><rect x="${c.X(x0)}" y="${c.Y(2.6)}" width="${c.S(x1 - x0)}" height="${c.S(2.1)}"/></clipPath><g clip-path="url(#cpAl)">`;
+  // cos(ωt − k(x−xa)): la azul avanza hacia +x una λ por ciclo; la morada (k negativo) hacia −x
+  s += MV("slide", `--d:${T}s;--tx:${PX_(c.S(l1))};--ty:0px;`, path_(curve(c, x0 - l1, x1, yc, A, (x) => Math.cos(-k1 * (x - xa)), 300), K("primary"), 4));
+  s += MV("slide", `--d:${T}s;--tx:${PX_(-c.S(l2))};--ty:0px;`, path_(curve(c, x0, x1 + l2, yc, A, (x) => Math.cos(-k2 * (x - xa)), 300), K("tertiary"), 4, 'opacity="0.9"'));
+  s += "</g>";
+  for (const xm of [xa, xa + d]) {
+    const ph = -k1 * (xm - xa);              // y = yc − A·cos(ωt + ph): igual para las dos ondas
+    s += seg(c, xm, yc - 1.0, xm, yc + 1.0, K("ov"), 1.5, 'stroke-dasharray="5 5"');
+    s += `<g class="mv mv-kf" style="${sineKF(-c.S(A), ph + Math.PI / 2, T, c.S(A * Math.cos(ph)))}">${dot(c, xm, yc - A * Math.cos(ph), 0.12, K("on"))}</g>`;
+  }
   return s;
-}, { bg: C.sch, anim: 6, still: 0.15 });
+}, { anim: 6 });
 txt(7.1, 4.85, 5.3, 1.8, "Si los micrófonos están a más de media λ (f > c / 2d ≈ 1.7 kHz), dos ondas de direcciones distintas (azul y morada) dan la misma señal en los dos micrófonos: el arreglo no las distingue.", { size: 13, color: C.onv, ls: 1.06, anim: 7 });
 footer();
 
@@ -658,21 +831,15 @@ Después de aplicar la máscara hay que volver al tiempo: transformada inversa, 
 La tira de abajo muestra quién decide cada banda: las 83 bandas entre 140 Hz y 4 kHz, que son los bins 3 a 85, se deciden una por una por su dirección. Debajo de 140 Hz y arriba de 4 kHz decide la compuerta del bloque. La tira es esquemática: no están dibujadas las 83 barras ni a escala. Todo esto agrega unos 11 ms de retraso, un salto de 512 muestras.`);
 header("Máscara por dirección", "Partir el haz en bandas");
 rect(0.6, 1.85, 7.6, 2.95, C.sch, { r: 0.45, anim: 2 });
-anim("ola", 0.7, 1.95, 7.4, 2.75, (t, c) => {
+svgI("ola", 0.7, 1.95, 7.4, 2.75, (c) => {
   const x0 = 1.0, x1 = 7.9, win = 2.3, hop = win / 2, yb = 3.25;
-  const sh = fr(t) * hop;
-  let s = "";
-  for (let k = -2; k < 7; k++) {
-    const a = x0 + k * hop - sh, b = a + win;
-    if (b < x0 || a > x1) continue;
-    const lo = Math.max(a, x0), hi = Math.min(b, x1);
-    s += path_(curve(c, lo, hi, yb, 1.0, (x) => 0.5 - 0.5 * Math.cos(TAU * (x - a) / win), 80), K(k % 2 ? "primary" : "tertiary"), 3.5);
-  }
-  s += seg(c, x0, yb, x1, yb, K("ov"), 2);
-  s += path_(`M${P(c, x0, 3.95)}L${P(c, x1, 3.95)}`, K("on"), 4);
-  s += tx(c, x0, 4.35, "suma de las ventanas (análisis × síntesis): plana = reconstrucción exacta", 11, K("onv"));
-  return s;
-}, { bg: C.sch, anim: 2, still: 0.3 });
+  let hums = "";
+  for (let k = -2; k < 8; k++) { const a = x0 + k * hop; hums += path_(curve(c, a, a + win, yb, 1.0, (x) => 0.5 - 0.5 * Math.cos(TAU * (x - a) / win), 80), K(k % 2 ? "primary" : "tertiary"), 3.5); }
+  let s = `<clipPath id="cpOla"><rect x="${c.X(x0)}" y="${c.Y(2.15)}" width="${c.S(x1 - x0)}" height="${c.S(1.2)}"/></clipPath>`;
+  s += `<g clip-path="url(#cpOla)">` + MV("slide", `--d:2s;--tx:${PX_(c.S(hop))};--ty:0px;`, hums) + "</g>";
+  s += seg(c, x0, yb, x1, yb, K("ov"), 2) + path_(`M${P(c, x0, 3.95)}L${P(c, x1, 3.95)}`, K("on"), 4);
+  return s + tx(c, x0, 4.35, "suma de las ventanas (análisis × síntesis): plana = reconstrucción exacta", 11, K("onv"));
+}, { anim: 2 });
 txt(0.95, 1.98, 6.9, 0.35, "ventanas de 1024 con salto de 512 (3 por bloque)", { size: 12, color: C.onv, anim: 3 });
 const facts14 = [
   [[{ t: "1024", font: F.m, bold: true, color: C.primary }, { t: " muestras por ventana (21.3 ms) y salto de " }, { t: "512", font: F.m, bold: true, color: C.primary }, { t: ": 3 por bloque." }]],
@@ -713,35 +880,30 @@ Para que quepa en el M7, la fase esperada de cada par y dirección se guarda com
 
 ¿Y por qué solo hasta 4 kHz? Se probó hasta 6 kHz, pero con los micrófonos reales arriba de unos 4.5 kHz separaba al revés: cortaba lo del arco y dejaba pasar lo de fuera. Arriba de 4 kHz decide la compuerta.`);
 header("Máscara por dirección", "Cada banda prueba 36 direcciones");
-anim("votos", 0.6, 1.8, 5.6, 5.0, (t, c) => {
-  const cx = 3.4, cy = 4.05, R0 = 0.62, R1 = 2.05, f = 3000, src = 100, A = 0.05105;
+svgI("votos", 0.6, 1.8, 5.6, 5.0, (c) => {
+  const cx = 3.4, cy = 4.05, R0 = 0.62, R1 = 2.0, f = 3000, src = 100, A = 0.05105;
   const mx = [-A, A, -A, A], my = [A, A, -A, -A], prs = [[0, 1], [0, 2], [0, 3], [1, 2], [1, 3], [2, 3]];
   const d = (p, deg) => { const r = (deg * Math.PI) / 180, ux = -Math.cos(r), uy = Math.sin(r); const [i, j] = prs[p]; return ((mx[i] - mx[j]) * ux + (my[i] - my[j]) * uy) / 343; };
   const vote = (p, deg) => Math.cos(TAU * f * (d(p, deg) - d(p, src)));
-  const u = fr(t), nAdd = Math.min(6, Math.floor((u / 0.78) * 6) + 1), done = u >= 0.78;
   const [ax, ay] = dirS(60), [bx, by] = dirS(120);
   let s = `<path d="M${P(c, cx, cy)}L${P(c, cx + ax * R1, cy + ay * R1)}A${c.S(R1)},${c.S(R1)} 0 0 1 ${P(c, cx + bx * R1, cy + by * R1)}Z" fill="${K("pc")}" opacity="0.55"/>`;
   s += `<circle cx="${c.X(cx)}" cy="${c.Y(cy)}" r="${c.S(R1)}" fill="none" stroke="${K("ov")}" stroke-width="3" stroke-dasharray="10 9"/>`;
-  let bestIn = -9, bestOut = -9, aIn = 0, aOut = 0;
   for (let k = 0; k < 36; k++) {
-    const deg = k * 10; let S = 0;
-    for (let p = 0; p < nAdd; p++) S += vote(p, deg);
-    const inArc = Math.abs(deg - 90) <= 30;
-    if (inArc && S > bestIn) { bestIn = S; aIn = deg; }
-    if (!inArc && S > bestOut) { bestOut = S; aOut = deg; }
-    const L = Math.max(0, S) / 6 * (R1 - R0), [x, y] = dirS(deg);
-    const col = done && deg === aIn && bestIn > bestOut ? K("primary") : inArc ? K("primary") : K("outline");
-    s += seg(c, cx + x * R0, cy + y * R0, cx + x * (R0 + 0.02), cy + y * (R0 + 0.02), K("ov"), 3);
-    if (L > 0.01) s += seg(c, cx + x * R0, cy + y * R0, cx + x * (R0 + L), cy + y * (R0 + L), col, 8, `opacity="${inArc ? 1 : 0.75}"`);
+    const deg = k * 10, [x, y] = dirS(deg), inArc = Math.abs(deg - 90) <= 30;
+    const v1 = Math.max(0, vote(0, deg)), S6 = Math.max(0, [0, 1, 2, 3, 4, 5].reduce((a, p) => a + vote(p, deg), 0) / 6);
+    // afuera, delgado: lo que vota el par 1–2 solo (ambiguo); adentro, grueso: los 6 pares
+    if (v1 > 0.02) s += seg(c, cx + x * (R1 + 0.06), cy + y * (R1 + 0.06), cx + x * (R1 + 0.06 + 0.35 * v1), cy + y * (R1 + 0.06 + 0.35 * v1), K("outline"), 4);
+    const L = S6 * (R1 - R0);
+    if (L > 0.01) {
+      const b = seg(c, cx + x * R0, cy + y * R0, cx + x * (R0 + L), cy + y * (R0 + L), inArc ? K("primary") : K("outline"), 8);
+      s += deg === src ? MV("glow", "--d:2s;--o0:0.5;", b) : b;
+    }
   }
-  // el par que se acaba de agregar
-  const [pi, pj] = prs[nAdd - 1], h = 0.32, mics = [[cx - h, cy - h], [cx + h, cy - h], [cx - h, cy + h], [cx + h, cy + h]];
-  if (!done) s += seg(c, mics[pi][0], mics[pi][1], mics[pj][0], mics[pj][1], K("tertiary"), 6);
-  mics.forEach(([x, y], i) => (s += micG(c, x, y, 0.12, String(i + 1))));
-  s += tx(c, 0.85, 6.55, done ? "6 pares: solo la dirección real recibe los 6 votos" : `par ${pi + 1}–${pj + 1} agregado (${nAdd} de 6)`, 13, done ? K("primary") : K("tertiary"), 'font-weight="700"');
-  return s;
-}, { anim: 2, loop: 8, fps: 10, still: 0.9 });
-txt(0.85, 1.85, 3.2, 0.35, "una banda de 3 kHz, fuente a 100°", { size: 12, color: C.onv, anim: 3 });
+  const h = 0.32;
+  [[cx - h, cy - h], [cx + h, cy - h], [cx - h, cy + h], [cx + h, cy + h]].forEach(([x, y], i) => (s += micG(c, x, y, 0.12, String(i + 1))));
+  return s + tx(c, 0.85, 6.55, "afuera, gris: solo el par 1–2 (varios picos) · adentro: los 6 pares", 12, K("onv"));
+}, { anim: 2 });
+txt(0.85, 1.85, 3.8, 0.35, "una banda de 3 kHz, fuente a 100° (cálculo ideal)", { size: 12, color: C.onv, anim: 3 });
 txt(6.4, 1.85, 6.3, 0.75, [{ t: "SRP-PHAT por bin: ", bold: true }, { t: "en cada banda de 140 Hz a 4 kHz, 36 direcciones candidatas (cada 10°) con los 6 pares a la vez." }], { size: 14, color: C.on, ls: 1.05, anim: 3 });
 rect(6.4, 2.72, 6.3, 1.35, C.pc, { r: 0.4, anim: 4 });
 txt(6.7, 2.8, 5.8, 0.5, "P(θ) = Σ Re(Ĝᵢⱼ · e^(−jφᵢⱼ(θ)))", { font: F.m, size: 17, bold: true, color: C.primary, anim: 4 });
@@ -753,6 +915,64 @@ const facts15 = [
   [{ t: "Hasta 4 kHz: ", bold: true }, { t: "con micrófonos reales, arriba de ~4.5 kHz separaba al revés. Tabla de 1024 senos y fase entera de 32 bits; CPU 26 % por bloque." }],
 ];
 facts15.forEach((runs, i) => txt(6.4, 4.2 + i * 0.66, 6.3, 0.64, runs, { size: 13, color: C.on, ls: 1.04, anim: 5 + i }));
+footer();
+
+// =========================== 15c. Votos en todas las bandas ===========================
+slide(`Estas dos gráficas muestran lo mismo que el dibujo anterior, pero en todas las bandas de la máscara a la vez. Son cálculos ideales para una fuente a 100°, sin ruido.
+
+En cada gráfica, el eje horizontal son las 36 direcciones candidatas, de 0 a 350 grados, y el vertical las bandas, de 140 Hz abajo a 4 kHz arriba. El color es el voto: claro si la fase coincide con esa dirección, oscuro si no. El recuadro azul es el arco de interés y la línea morada, la dirección real.
+
+A la izquierda vota un solo par, el 1–2. En graves, la franja clara es ancha: un par solo no distingue bien las direcciones cercanas. En agudos aparecen varias franjas: el mismo par vota igual por direcciones muy distintas. Eso es el aliasing espacial.
+
+A la derecha votan los seis pares sumados. Las franjas falsas de cada par caen en lugares distintos y se cancelan en parte: la dirección real es la única clara en todas las bandas, y los otros picos son más débiles y cambian de lugar con la frecuencia. Por eso la máscara puede decidir banda por banda hasta 4 kHz. La línea que sube recorre las bandas una por una, como hace el firmware.`);
+header("Máscara por dirección", "Los votos en todas las bandas");
+[["par12", "Un solo par (1–2)"], ["seis", "Los 6 pares"]].forEach(([key, lbl], i) => {
+  const x = 0.6 + i * 6.15;
+  rect(x, 1.85, 5.95, 4.0, C.sch, { r: 0.4, anim: 2 + i });
+  txt(x + 0.3, 1.93, 5.4, 0.35, lbl, { size: 16, bold: true, color: i ? C.primary : C.on, anim: 2 + i });
+  svgI("votos_" + key, x + 0.1, 2.3, 5.75, 3.5, (c) => {
+    const M = DAT.votos[key], x0 = x + 0.75, x1 = x + 5.6, yT = 2.4, yB = 5.35;
+    let s = heat(c, x0, yT, x1 - x0, yB - yT, M.map((r) => r.map((v) => (v + 1) / 2)), rampVoto);
+    const cw = (x1 - x0) / 36;
+    s += `<rect x="${c.X(x0 + 5.5 * cw)}" y="${c.Y(yT)}" width="${c.S(7 * cw)}" height="${c.S(yB - yT)}" fill="none" stroke="${K("primary")}" stroke-width="3"/>`;
+    s += seg(c, x0 + 10.5 * cw, yT - 0.05, x0 + 10.5 * cw, yB + 0.05, K("tertiary"), 2.5, 'stroke-dasharray="6 5"');
+    for (const deg of [0, 90, 180, 270]) s += tx(c, x0 + (deg / 10 + 0.5) * cw - 0.12, yB + 0.22, `${deg}°`, 9, K("onv"), 'font-family="Google Sans Code"');
+    s += tx(c, x - 0.0 + 0.15, yB, "140 Hz", 9, K("onv")) + tx(c, x + 0.15, yT + 0.12, "4 kHz", 9, K("onv"));
+    s += `<clipPath id="cpV${i}"><rect x="${c.X(x0)}" y="${c.Y(yT)}" width="${c.S(x1 - x0)}" height="${c.S(yB - yT)}"/></clipPath>`;
+    return s + `<g clip-path="url(#cpV${i})">` + MV("slide", `--d:8s;--tx:0px;--ty:${PX_(-c.S(yB - yT))};${HID}`, seg(c, x0, yB, x1, yB, K("on"), 2)) + "</g>";
+  }, { anim: 2 + i });
+});
+txt(0.6, 5.98, 12.1, 0.75, [{ t: "Claro = la fase coincide con esa dirección. ", bold: true }, { t: "Un par solo marca varias direcciones (en agudos, franjas falsas: aliasing); sumando los 6, la real (100°, línea morada) es la única clara en todas las bandas; los demás picos son más débiles. Cálculo ideal, sin ruido." }], { size: 13, color: C.onv, ls: 1.05, anim: 4 });
+footer();
+
+// =========================== 15d. Máscara: antes y después ===========================
+slide(`¿Qué le hace la máscara al haz? Para verlo, una réplica en Python del algoritmo del firmware (fuente/datos.py), con micrófonos ideales y sin calibración: dos tonos sonando al mismo tiempo, uno de frente, a 90°, y otro desde atrás, a 270°.
+
+En gris está el espectro del haz antes de la máscara y en azul, después. Arriba, 700 Hz de frente y 1100 Hz desde atrás: el de frente queda igual, ${DAT.mascara[0].att_in} dB, y el de atrás baja ${-DAT.mascara[0].att_out} dB, que es el piso de la máscara. Abajo, 2.5 kHz de frente y 3.5 kHz desde atrás, ya en la zona donde el beamforming solo sufre aliasing: otra vez el de frente pasa (${DAT.mascara[1].att_in} dB) y el de atrás baja ${-DAT.mascara[1].att_out} dB.
+
+Lo importante es que suenan al mismo tiempo: un filtro que decidiera por bloque tendría que dejar pasar o quitar los dos. La máscara decide banda por banda, y cada banda se queda con la dirección de quien la domina.
+
+En las pruebas reales, con micrófonos de verdad y una sala con rebotes, la separación varía más: está en las diapositivas de pruebas.`);
+header("Máscara por dirección", "Antes y después de la máscara");
+DAT.mascara.forEach((m, i) => {
+  const x = 0.6 + i * 6.15;
+  rect(x, 1.85, 5.95, 3.7, C.sch, { r: 0.4, anim: 2 + i });
+  txt(x + 0.3, 1.93, 5.4, 0.35, [{ t: `${m.f_in} Hz de frente + ${m.f_out} Hz desde atrás`, bold: true }], { size: 15, anim: 2 + i });
+  svgI("antesdesp" + i, x + 0.1, 2.3, 5.75, 3.2, (c) => {
+    const x0 = x + 0.7, x1 = x + 5.6, yT = 2.5, yB = 4.95, X = (f) => x0 + (f / 5000) * (x1 - x0), Y = (db) => yT + (-db / 60) * (yB - yT);
+    let s = seg(c, x0, yB, x1, yB, K("ov"), 2);
+    for (const db of [0, -20, -40, -60]) s += seg(c, x0, Y(db), x1, Y(db), K("ov"), 1, 'stroke-dasharray="3 6" opacity="0.6"') + tx(c, x0 - 0.42, Y(db) + 0.05, String(db), 9, K("onv"), 'font-family="Google Sans Code"');
+    for (const f of [0, 1, 2, 3, 4, 5]) s += tx(c, X(f * 1000) - 0.05, yB + 0.22, String(f), 9, K("onv"), 'font-family="Google Sans Code"');
+    const line_ = (arr, col, w, extra = "") => { let d = ""; arr.forEach((db, k) => (d += (k ? "L" : "M") + P(c, X(k * m.df), Y(db)))); return path_(d, col, w, extra); };
+    s += line_(m.antes, K("outline"), 3, 'opacity="0.9"');
+    s += MV("glow", "--d:2s;--o0:0.65;", line_(m.despues, K("primary"), 3.5));
+    const lab = (f, att, col, dy) => tx(c, X(f) + 0.08, yT + dy, `${att > -0.05 ? "+" : ""}${att.toFixed(1)} dB`, 11, col, 'font-weight="700" font-family="Google Sans Code"');
+    s += lab(m.f_in, m.att_in, K("primary"), 0.15) + lab(m.f_out, m.att_out, K("tertiary"), 0.5);
+    return s;
+  }, { anim: 2 + i });
+});
+rect(0.6, 5.7, 12.1, 1.05, C.schh, { r: 0.4, anim: 4 });
+txt(0.95, 5.75, 11.5, 0.95, [{ t: "Gris: el haz antes de la máscara · azul: después. ", bold: true }, { t: "Los dos tonos suenan a la vez: el de frente pasa entero y el de atrás baja al piso de −20 dB. Réplica en Python del algoritmo (datos.py), micrófonos ideales; con micrófonos reales, ver las pruebas." }], { size: 13, color: C.on, valign: "middle", ls: 1.05, anim: 4 });
 footer();
 
 // =========================== 15b. Calibración de fase ===========================
@@ -767,28 +987,23 @@ Un hallazgo: midiendo con un tono puro se veían errores de 33 a 84 grados a 2.5
 En la primera calibración, con la bocina a 90°, se usaron 84 tramas, la coherencia media fue 0.70 y se corrigieron 555 de 756 combinaciones de par y bin. La limitación: la corrección vale para la posición y dirección con que se hizo.`);
 header("Calibración", "Calibrar la fase del arreglo");
 rect(0.6, 1.85, 5.6, 4.9, C.sch, { r: 0.45, anim: 2 });
-anim("calib", 0.7, 1.95, 5.4, 4.7, (t, c) => {
-  const cx = 3.4, cy = 3.6, R = 1.45, ideal = 35, err = 22;
-  const u = fr(t), k = smooth(clamp((u - 0.3) / 0.35, 0, 1));
-  const ang = ideal + err * (1 - k), rad = (a) => (a * Math.PI) / 180;
+svgI("calib", 0.7, 1.95, 5.4, 4.7, (c) => {
+  const cx = 3.4, cy = 3.6, R = 1.45, ideal = 35, err = 22, rad = (a) => (a * Math.PI) / 180;
   let s = `<circle cx="${c.X(cx)}" cy="${c.Y(cy)}" r="${c.S(R)}" fill="none" stroke="${K("ov")}" stroke-width="3" stroke-dasharray="8 8"/>`;
   s += seg(c, cx - R - 0.15, cy, cx + R + 0.15, cy, K("ov"), 2) + seg(c, cx, cy - R - 0.15, cx, cy + R + 0.15, K("ov"), 2);
   const tip = (a) => [cx + R * Math.cos(rad(a)), cy - R * Math.sin(rad(a))];
-  const [ix, iy] = tip(ideal), [mx, my] = tip(ang);
+  const [ix, iy] = tip(ideal), [mx, my] = tip(ideal + err);
   s += seg(c, cx, cy, ix, iy, K("outline"), 6, 'stroke-dasharray="10 7"') + dot(c, ix, iy, 0.09, K("outline"));
-  s += seg(c, cx, cy, mx, my, K("primary"), 7) + dot(c, mx, my, 0.11, K("primary"));
-  if (k < 1) {
-    const r2 = R * 0.55, [a1x, a1y] = [cx + r2 * Math.cos(rad(ideal)), cy - r2 * Math.sin(rad(ideal))], [a2x, a2y] = [cx + r2 * Math.cos(rad(ang)), cy - r2 * Math.sin(rad(ang))];
-    s += `<path d="M${P(c, a2x, a2y)}A${c.S(r2)},${c.S(r2)} 0 0 1 ${P(c, a1x, a1y)}" fill="none" stroke="${K("tertiary")}" stroke-width="5"/>`;
-  }
-  // coherencia por bin (ilustrativo): corregidos si ≥ 0.6
+  const r2 = R * 0.55, [a1x, a1y] = [cx + r2 * Math.cos(rad(ideal)), cy - r2 * Math.sin(rad(ideal))], [a2x, a2y] = [cx + r2 * Math.cos(rad(ideal + err)), cy - r2 * Math.sin(rad(ideal + err))];
+  s += `<path d="M${P(c, a2x, a2y)}A${c.S(r2)},${c.S(r2)} 0 0 1 ${P(c, a1x, a1y)}" fill="none" stroke="${K("tertiary")}" stroke-width="5"/>`;
+  // la flecha medida gira hasta la ideal (rotar en sentido horario = restar la corrección)
+  s += MV("swing", `--d:2s;--a0:0deg;--a1:${err}deg;${ORG(c, cx, cy)}`, seg(c, cx, cy, mx, my, K("primary"), 7) + dot(c, mx, my, 0.11, K("primary")));
   for (let b = 0; b < 26; b++) {
     const v = 0.5 + 0.45 * Math.sin(b * 1.7) * Math.cos(b * 0.45), ok = v >= 0.6, x = 1.0 + b * 0.18, hgt = 0.75 * v;
     s += box_(c, x, 6.35 - hgt, 0.12, hgt, 0.03, ok ? K("primary") : K("ov"));
   }
-  s += seg(c, 0.95, 6.35 - 0.45, 5.75, 6.35 - 0.45, K("tertiary"), 2, 'stroke-dasharray="6 5"');
-  return s;
-}, { bg: C.sch, anim: 2, still: 0.2 });
+  return s + seg(c, 0.95, 6.35 - 0.45, 5.75, 6.35 - 0.45, K("tertiary"), 2, 'stroke-dasharray="6 5"');
+}, { anim: 2 });
 txt(0.95, 1.98, 5.0, 0.35, [{ t: "medida", bold: true, color: C.primary }, { t: " · " }, { t: "ideal", bold: true, color: C.outline }, { t: " · corrección c" }], { size: 12, color: C.onv, anim: 3 });
 txt(0.95, 5.2, 5.0, 0.35, "coherencia por bin (ilustrativo): ≥ 0.6 se corrige", { size: 12, color: C.onv, anim: 3 });
 const facts15b = [
@@ -804,56 +1019,113 @@ rect(6.5, 5.6, 6.2, 1.15, C.pc, { r: 0.35, anim: 9 });
 txt(6.8, 5.66, 5.7, 1.05, [{ t: "Primera calibración (bocina a 90°): ", bold: true }, { t: "84 tramas, coherencia media 0.70, 555 de 756 pares-bin corregidos." }], { size: 13, color: C.opc, valign: "middle", ls: 1.05, anim: 9 });
 footer();
 
-// =========================== 16. Compuerta del bloque ===========================
-slide(`Arriba de 4 kHz, con los micrófonos reales, la decisión por banda fallaba en los dos sentidos, y debajo de 140 Hz la fase entre micrófonos es ruido. Ahí no se decide banda por banda: decide la compuerta del bloque, un solo valor para todas esas bandas.
+// =========================== 16. Compuerta: qué es y dónde actúa ===========================
+slide(`La máscara decide banda por banda solo entre 140 Hz y 4 kHz, los bins 3 a 85 de la STFT de 1024 puntos. El resto del espectro lo maneja la compuerta.
 
-La compuerta abre si se cumple cualquiera de dos condiciones. La primera: la fuente del bloque, la que encontró SRP-PHAT, es válida y está en el arco. La segunda: más de la mitad de la energía del haz que sí tiene dirección, la de 140 Hz a 4 kHz, viene del arco según la máscara. Esta segunda solo cuenta si esa parte pesa al menos el 10 % de la energía total; si pesa menos, casi seguro es ruido de fondo con direcciones al azar y no se le hace caso.
+Debajo de 140 Hz la longitud de onda es de más de 2.4 metros, veinticuatro veces el arreglo: la diferencia de fase entre micrófonos es tan chica que queda enterrada en el ruido y no dice nada de la dirección. Arriba de 4 kHz se probó decidir por bin hasta 6 kHz, pero con los micrófonos reales la decisión fallaba, y arriba de unos 4.5 kHz separaba al revés: cortaba lo del arco y dejaba pasar lo de fuera. También van con la compuerta la componente continua y la de Nyquist.
 
-Si no se cumple ninguna, el objetivo es 0.1, es decir −20 dB. La compuerta no salta de golpe: en cada salto de 512 muestras se acerca al objetivo. Para abrir, rápido: mitad del valor anterior y mitad del objetivo, en más o menos un salto. Para cerrar, despacio: 80 % del valor anterior y 20 % del objetivo, en unos cuatro saltos. La gráfica de la derecha muestra esa forma: sube casi de inmediato y baja suave.
+Qué es: una sola ganancia, un solo número entre 0.1 y 1, que se calcula una vez por cada salto de la STFT, 512 muestras a 48 kHz, unos 10.7 ms, tres veces por bloque de 32 ms. Ese mismo número multiplica a todos esos bins a la vez. Por eso en el dibujo las dos zonas de la compuerta se iluminan juntas: son el mismo valor.
 
-Su límite: si suenan dos fuentes agudas a la vez, una dentro y otra fuera del arco, la compuerta decide por la dominante y deja pasar o apaga las dos.`);
-header("Compuerta", "La compuerta del bloque");
-rect(0.6, 1.85, 3.55, 1.5, C.sch, { r: 0.4, anim: 2 });
-txt(0.85, 1.9, 3.1, 1.4, [{ t: "A · ", bold: true, color: C.primary }, { t: "la fuente del bloque (SRP-PHAT) es válida y está en el arco" }], { size: 14, color: C.on, valign: "middle", ls: 1.06, anim: 2 });
-rect(0.6, 3.5, 3.55, 1.6, C.sch, { r: 0.4, anim: 3 });
-txt(0.85, 3.55, 3.1, 1.5, [{ t: "B · ", bold: true, color: C.primary }, { t: "lo que tiene dirección (140 Hz–4 kHz) pesa ≥ 10 % y más de la mitad viene del arco" }], { size: 14, color: C.on, valign: "middle", ls: 1.06, anim: 3 });
-line(4.15, 2.6, 4.68, 3.22, C.outline, 2.5, { anim: 4 });
-line(4.15, 4.3, 4.68, 3.68, C.outline, 2.5, { anim: 4 });
-ell(4.6, 3.0, 0.9, 0.9, C.primary, { anim: 4 });
-label(4.6, 3.0, 0.9, 0.9, "o", { size: 22, bold: true, color: C.onPrimary, anim: 4 });
-line(5.5, 3.45, 5.9, 3.45, C.outline, 2.5, { anim: 4 });
-rect(5.9, 2.4, 1.85, 0.95, C.okC, { r: 0.35, anim: 5 });
-label(5.9, 2.4, 1.85, 0.95, [{ t: "sí → abre", bold: true, size: 15, br: true }, { t: "objetivo 1" }], { size: 12, color: C.okT, anim: 5 });
-rect(5.9, 3.55, 1.85, 0.95, C.schh, { r: 0.35, anim: 5 });
-label(5.9, 3.55, 1.85, 0.95, [{ t: "no → cierra", bold: true, size: 15, br: true }, { t: "0.1 (−20 dB)" }], { size: 12, color: C.on, anim: 5 });
-rect(8.0, 1.85, 4.7, 3.05, C.sch, { r: 0.4, anim: 6 });
-anim("compuerta", 8.1, 1.95, 4.5, 2.85, (t, c) => {
-  const x0 = 8.7, x1 = 12.4, yTop = 2.45, yBot = 4.35, N = 24;
-  const target = (n) => (n < 3 ? 0.1 : n < 12 ? 1 : 0.1);
-  let g = 0.1, pts = [], tg = [];
-  for (let n = 0; n < N; n++) { const tv = target(n); g = tv > g ? 0.5 * g + 0.5 * tv : 0.8 * g + 0.2 * tv; pts.push(g); tg.push(tv); }
-  const X = (n) => x0 + (n / (N - 1)) * (x1 - x0), Y = (v) => yBot - ((v - 0.1) / 0.9) * (yBot - yTop);
-  const upto = Math.floor(fr(t) * (N + 4));
-  let s = seg(c, x0, yBot, x1, yBot, K("ov"), 2) + seg(c, x0, yTop, x1, yTop, K("ov"), 1.5, 'stroke-dasharray="5 6"');
-  let dT = "";
-  tg.forEach((v, n) => { dT += (n ? "L" : "M") + P(c, X(n), Y(v)); if (n < N - 1) dT += "L" + P(c, X(n + 1), Y(v)); });
-  s += path_(dT, K("outline"), 2.5, 'stroke-dasharray="6 6"');
-  let d = "";
-  pts.forEach((v, n) => { if (n <= upto) d += (n ? "L" : "M") + P(c, X(n), Y(v)); });
-  if (d) s += path_(d, K("primary"), 5);
-  pts.forEach((v, n) => { if (n <= upto) s += dot(c, X(n), Y(v), 0.05, K("primary")); });
-  s += tx(c, x0 - 0.3, yTop + 0.07, "1", 11, K("onv"), 'font-family="Google Sans Code"') + tx(c, x0 - 0.38, yBot + 0.07, "0.1", 11, K("onv"), 'font-family="Google Sans Code"');
+La consecuencia: si el motor es lo que domina y está en el arco, sus agudos de más de 4 kHz pasan completos. Si domina una fuente de fuera, esos agudos bajan 20 dB, también los del motor. Arriba de 4 kHz no hay separación fina entre dos fuentes que suenan al mismo tiempo.
+
+No hay que confundirla con la bandera de "fuera" del DOA, la de la diapositiva del arco: esa no toca el audio, solo marca bloques para que el autoencoder no use esas ventanas, y si pasa muy seguido levanta la bandera de interferencia. La compuerta sí cambia el audio. Las dos usan el mismo resultado del DOA. En el log de la placa, la línea [DOA] muestra "arco", la fracción de la energía de 140 Hz a 4 kHz que viene del arco, y "compuerta", su valor.`);
+header("Compuerta", "La compuerta: qué es y dónde actúa");
+rect(0.6, 1.85, 12.1, 2.35, C.sch, { r: 0.45, anim: 2 });
+svgI("zonas", 0.7, 1.9, 11.9, 2.25, (c) => {
+  const x0 = 0.95, x1 = 12.4, L = (f) => x0 + (Math.log(f / 20) / Math.log(8000 / 20)) * (x1 - x0), yT = 2.25, yB = 3.15;
+  const z = [[20, 140, C.tc, C.otc], [140, 4000, C.pc, C.opc], [4000, 8000, C.tc, C.otc]];
+  let s = "", glow = "";
+  z.forEach(([a, b, bg], i) => {
+    const r = box_(c, L(a) + 0.02, yT, L(b) - L(a) - 0.04, yB - yT, 0.12, "#" + bg);
+    if (i === 1) s += r; else glow += r;
+  });
+  s += MV("glow", "--d:2s;--o0:0.45;", glow);   // las dos zonas de la compuerta: un mismo valor
+  s += tx(c, (L(20) + L(140)) / 2, yT + 0.4, "compuerta", 13, K("otc"), 'text-anchor="middle" font-weight="700"');
+  s += tx(c, (L(20) + L(140)) / 2, yT + 0.72, "bins 0–2", 11, K("otc"), 'text-anchor="middle"');
+  s += tx(c, (L(140) + L(4000)) / 2, yT + 0.4, "máscara por bin: cada banda decide por su dirección", 13, K("opc"), 'text-anchor="middle" font-weight="700"');
+  s += tx(c, (L(140) + L(4000)) / 2, yT + 0.72, "bins 3–85 (83 bandas)", 11, K("opc"), 'text-anchor="middle"');
+  s += tx(c, (L(4000) + L(8000)) / 2, yT + 0.4, "compuerta", 13, K("otc"), 'text-anchor="middle" font-weight="700"');
+  s += tx(c, (L(4000) + L(8000)) / 2, yT + 0.72, "bins 86–512", 11, K("otc"), 'text-anchor="middle"');
+  s += seg(c, x0, yB + 0.08, x1, yB + 0.08, K("ov"), 2);
+  for (const [f, l] of [[20, "20 Hz"], [50, "50"], [140, "140 Hz"], [500, "500"], [1000, "1 k"], [2000, "2 k"], [4000, "4 kHz"], [8000, "8 kHz"]])
+    s += seg(c, L(f), yB + 0.03, L(f), yB + 0.13, K("outline"), 2) + tx(c, L(f), yB + 0.33, l, 10, K("onv"), `font-family="Google Sans Code" text-anchor="${f === 20 ? "start" : f === 8000 ? "end" : "middle"}"`);
   return s;
-}, { bg: C.sch, anim: 6, still: 0.95 });
-txt(8.3, 4.5, 4.3, 0.35, "un punto por salto (10.7 ms) · gris: objetivo", { size: 12, color: C.onv, anim: 6 });
-txt(8.3, 1.98, 4.3, 0.35, "valor de la compuerta", { size: 12, color: C.onv, anim: 6 });
-const facts16 = [
-  [{ t: "Dónde actúa: ", bold: true }, { t: "debajo de 140 Hz y arriba de 4 kHz." }],
-  [{ t: "Abre rápido ", bold: true }, { t: "(0.5 por salto, ~1 salto) y " }, { t: "cierra despacio ", bold: true }, { t: "(0.8 por salto, ~4 saltos): sin cortes bruscos." }],
-  [{ t: "Límite: ", bold: true }, { t: "con dos fuentes agudas a la vez decide la dominante." }],
+}, { anim: 2 });
+txt(0.95, 1.92, 11.5, 0.3, "Quién decide cada parte del espectro del haz (escala logarítmica de frecuencia)", { size: 11, color: C.onv, anim: 2 });
+txt(0.95, 3.75, 5.0, 0.35, "< 140 Hz: λ > 2.4 m, la fase entre micrófonos es ruido", { size: 11, color: C.otc, anim: 3 });
+txt(6.4, 3.75, 6.05, 0.35, "> 4 kHz: con micrófonos reales el bin fallaba (> 4.5 kHz, al revés)", { size: 11, color: C.otc, align: "right", anim: 3 });
+const cards21 = [
+  ["Una ganancia por salto", [{ t: "Un solo número entre 0.1 y 1 por salto de 512 muestras (10.7 ms, 3 por bloque de 32 ms). Multiplica a la vez a todos los bins de las dos zonas, más la continua y Nyquist." }]],
+  ["Consecuencia arriba de 4 kHz", [{ t: "Motor dominante en el arco: ", bold: true }, { t: "sus agudos pasan completos. " }, { t: "Domina una fuente de fuera: ", bold: true }, { t: "bajan 20 dB. Dos fuentes a la vez: sin separación fina." }]],
+  ["No es la bandera «fuera»", [{ t: "Esa (§3.3) no toca el audio: marca bloques que el autoencoder no usa y, si se repite, avisa interferencia. La compuerta sí cambia el audio; ambas usan el DOA. Log " }, { t: "[DOA]", font: F.m }, { t: ": arco y compuerta." }]],
 ];
-const yy16 = [5.3, 5.75, 6.4];
-facts16.forEach((runs, i) => txt(0.6, yy16[i], 12.1, i === 1 ? 0.7 : 0.4, runs, { size: 14, color: C.on, ls: 1.05, anim: 7 + i }));
+cards21.forEach(([t, runs], i) => {
+  const x = 0.6 + i * 4.08;
+  rect(x, 4.4, 3.94, 2.35, C.sch, { r: 0.4, anim: 4 + i });
+  txt(x + 0.25, 4.5, 3.5, 0.4, t, { size: 15, bold: true, color: C.primary, anim: 4 + i });
+  txt(x + 0.25, 4.92, 3.5, 1.75, runs, { size: 12, color: C.on, ls: 1.05, anim: 4 + i });
+});
+footer();
+
+// =========================== 16b. Compuerta: cuándo abre y cómo se mueve ===========================
+slide(`¿Cuándo abre la compuerta? En cada salto se calcula un objetivo, 1 para abrir o 0.1 para cerrar, con este orden.
+
+Primero: si el DOA del bloque es válido, es decir confianza de al menos 0.30 y nivel de al menos −70 dBFS, y el ángulo cae dentro del arco, el objetivo es 1. En el código es block_in = doa_valid y no outside.
+
+Si no: se mira la banda de 140 Hz a 4 kHz del haz, la misma que decide la máscara. Si esa banda pesa menos del 10 % de la energía total del haz, casi seguro es ruido de fondo con direcciones al azar, y se cierra. Si pesa al menos el 10 % y más de la mitad de su energía viene de direcciones del arco según la máscara, la fracción que el log llama "arco", el objetivo es 1. Si no, 0.1, que es −20 dB, el mismo piso de la máscara.
+
+La compuerta no salta al objetivo: se mueve hacia él con un suavizado asimétrico. Para abrir, g pasa a 0.5 g + 0.5 por el objetivo: de 0.1 sube a 0.55, 0.78 y 0.89, en más o menos un salto. Para cerrar, g pasa a 0.8 g + 0.2 por el objetivo: de 1 baja a 0.82, 0.68, 0.56 y 0.47, en unos cuatro saltos. Así no hay cortes bruscos ni bombeo.
+
+La gráfica está calculada con esas fórmulas, salto por salto, para un escenario inventado de 12 bloques: ruido de fondo, el motor en el arco, una fuente de fuera que domina, un momento sin DOA válido pero con lo de 140 Hz a 4 kHz viniendo del arco, y otra vez ruido. La línea gris punteada es el objetivo; la azul, la compuerta. El firmware arranca con la compuerta abierta, en 1.`);
+header("Compuerta", "Cuándo abre y cómo se mueve");
+const q21 = (y, runs, g) => { rect(0.6, y, 3.75, 1.0, C.sch, { r: 0.3, anim: g }); txt(0.8, y, 3.4, 1.0, runs, { size: 12, color: C.on, valign: "middle", ls: 1.03, anim: g }); };
+const res21 = (y, open, g) => {
+  rect(4.75, y + 0.1, 1.6, 0.8, open ? C.okC : C.schh, { r: 0.3, anim: g });
+  label(4.75, y + 0.1, 1.6, 0.8, open ? [{ t: "abre", bold: true, size: 14, br: true }, { t: "objetivo 1" }] : [{ t: "cierra", bold: true, size: 14, br: true }, { t: "0.1 (−20 dB)" }], { size: 11, color: open ? C.okT : C.on, anim: g });
+};
+const arr21 = (x1, y1, x2, y2, s, g, tx_, ty_) => { line(x1, y1, x2, y2, C.outline, 2.5, { anim: g }); txt(tx_, ty_, 0.5, 0.3, s, { size: 11, bold: true, color: C.onv, anim: g }); };
+q21(1.9, [{ t: "1 · ", bold: true, color: C.primary }, { t: "¿DOA válido (conf ≥ 0.30 y ≥ −70 dBFS) y dentro del arco?" }], 2);
+arr21(4.35, 2.4, 4.75, 2.4, "sí", 2, 4.38, 2.07); res21(1.9, true, 2);
+arr21(2.47, 2.9, 2.47, 3.25, "no", 3, 2.57, 2.92);
+q21(3.25, [{ t: "2 · ", bold: true, color: C.primary }, { t: "¿La banda 140 Hz–4 kHz pesa ≥ 10 % de la energía del haz?" }], 3);
+arr21(4.35, 3.75, 4.75, 3.75, "no", 3, 4.38, 3.42); res21(3.25, false, 3);
+arr21(2.47, 4.25, 2.47, 4.6, "sí", 4, 2.57, 4.27);
+q21(4.6, [{ t: "3 · ", bold: true, color: C.primary }, { t: "¿≥ 50 % de esa energía viene del arco? (frac, «arco» en el log)" }], 4);
+arr21(4.35, 5.1, 4.75, 5.1, "sí", 4, 4.38, 4.77); res21(4.6, true, 4);
+arr21(2.47, 5.6, 2.47, 6.35, "no", 5, 2.57, 5.75);
+line(2.47, 6.35, 4.75, 6.35, C.outline, 2.5, { anim: 5 });
+res21(5.95, false, 5);
+rect(6.6, 1.85, 6.1, 3.75, C.sch, { r: 0.4, anim: 6 });
+svgI("compuerta_t", 6.65, 1.9, 6.0, 3.65, (c) => {
+  const G = DAT.compuerta, N = G.g.length, x0 = 7.2, x1 = 11.95, yT = 2.95, yB = 5.0;
+  const X = (n) => x0 + (n / N) * (x1 - x0), Y = (v) => yB - ((v - 0.1) / 0.9) * (yB - yT);
+  const lbl = { "ruido de fondo": ["ruido", "de fondo"], "motor en el arco": ["motor", "en el arco"], "domina una fuente de fuera": ["domina una", "fuente de fuera"], "sin DOA válido; 140 Hz–4 kHz del arco": ["sin DOA;", "lo del arco", "pesa"] };
+  let s = "", h = 0;
+  G.fases.forEach(([nb, name], i) => {
+    const a = X(h), b = X(h + 3 * nb);
+    s += box_(c, a + 0.01, 2.2, b - a - 0.02, yB - 2.2 + 0.05, 0.05, K(i % 2 ? "schh" : "scn"));
+    lbl[name].forEach((l, j) => (s += tx(c, (a + b) / 2, 2.38 + j * 0.2, l, 9.5, K("onv"), 'text-anchor="middle"')));
+    h += 3 * nb;
+  });
+  for (let n = 0; n <= N; n += 3) s += seg(c, X(n), yB + 0.05, X(n), yB + 0.12, K("outline"), 1.5);
+  let dT = "";
+  G.obj.forEach((v, n) => (dT += (n ? "L" : "M") + P(c, X(n), Y(v)) + "L" + P(c, X(n + 1), Y(v))));
+  s += path_(dT, K("outline"), 2.5, 'stroke-dasharray="6 6"');
+  let d = "M" + P(c, X(0), Y(1));
+  G.g.forEach((v, n) => (d += "L" + P(c, X(n + 1), Y(v))));
+  s += path_(d, K("primary"), 4.5);
+  G.g.forEach((v, n) => (s += dot(c, X(n + 1), Y(v), 0.04, K("primary"))));
+  for (const [v, l] of [[1, "0 dB"], [0.5, "−6 dB"], [0.1, "−20 dB"]])
+    s += tx(c, x0 - 0.06, Y(v) + 0.05, String(v), 9.5, K("onv"), 'font-family="Google Sans Code" text-anchor="end"') + tx(c, x1 + 0.06, Y(v) + 0.05, l, 9.5, K("onv"), 'font-family="Google Sans Code"');
+  s += `<clipPath id="cpGate"><rect x="${c.X(x0)}" y="${c.Y(2.2)}" width="${c.S(x1 - x0)}" height="${c.S(yB - 2.0)}"/></clipPath>`;
+  return s + `<g clip-path="url(#cpGate)">` + MV("slide", `--d:8s;--tx:${PX_(c.S(x1 - x0))};--ty:0px;${HID}`, seg(c, x0, 2.85, x0, yB + 0.05, K("tertiary"), 2.5)) + "</g>";
+}, { anim: 6 });
+txt(6.85, 1.92, 5.7, 0.3, [{ t: "compuerta", bold: true, color: C.primary }, { t: " y " }, { t: "objetivo", bold: true, color: C.outline }, { t: " · 12 bloques, un punto por salto (10.7 ms)" }], { size: 11, color: C.onv, anim: 6 });
+rect(6.6, 5.75, 6.1, 1.0, C.sch, { r: 0.35, anim: 7 });
+txt(6.85, 5.78, 5.7, 0.95, [
+  { t: "abre rápido: ", bold: true, color: C.primary }, { t: "g ← 0.5·g + 0.5·obj", font: F.m }, { t: "   0.1 → 0.55 → 0.78 → 0.89", color: C.onv, br: true },
+  { t: "cierra despacio: ", bold: true, color: C.tertiary }, { t: "g ← 0.8·g + 0.2·obj", font: F.m }, { t: "   1 → 0.82 → 0.68 → 0.56 → 0.47", color: C.onv },
+], { size: 12, color: C.on, valign: "middle", ls: 1.2, anim: 7 });
 footer();
 
 // =========================== 17. Diezmado ===========================
@@ -866,29 +1138,32 @@ Por eso antes de diezmar va un filtro antialias que quita lo que está por encim
 ¿Por qué 16 kHz alcanza? El autoencoder trabaja con bandas hasta unos 7 kHz, y con menos muestras gasta menos cálculo. ¿Y por qué el DOA sí necesita 48 kHz? Por la resolución de los retardos: a 48 kHz una muestra equivale a 7.1 mm de recorrido del sonido, y a 16 kHz serían 21.4 mm. Un lado del arreglo, 14.3 muestras a 48 kHz, quedaría en solo 4.8 a 16 kHz, y el ángulo saldría mucho más grueso.`);
 header("Diezmado", "Diezmado ×3: de 48 a 16 kHz");
 rect(0.6, 1.85, 7.3, 2.25, C.sch, { r: 0.45, anim: 2 });
-anim("diezmado", 0.7, 1.95, 7.1, 2.05, (t, c) => {
+svgI("diezmado", 0.7, 1.95, 7.1, 2.05, (c) => {
   const x0 = 1.0, yc = 3.1, f = (x) => 0.7 * Math.sin(TAU * (x - x0) / 3.2) + 0.2 * Math.sin(TAU * (x - x0) / 1.1);
-  const u = smooth(clamp((fr(t) - 0.2) / 0.4, 0, 1));
   let s = seg(c, x0, yc, 7.6, yc, K("ov"), 2) + path_(curve(c, x0, 7.6, yc, 0.75, f), K("onv"), 2.5, 'opacity="0.4"');
   for (let i = 0; i < 31; i++) {
     const x = x0 + i * 0.22, y = yc - 0.75 * f(x), keep = i % 3 === 0;
-    const op = keep ? 1 : 1 - 0.85 * u;
-    s += seg(c, x, yc, x, y, keep ? K("primary") : K("outline"), keep ? 3.5 : 2.5, `opacity="${op.toFixed(2)}"`) + dot(c, x, y, keep ? 0.07 : 0.05, keep ? K("primary") : K("outline"), `opacity="${op.toFixed(2)}"`);
+    if (keep) s += seg(c, x, yc, x, y, K("primary"), 3.5) + dot(c, x, y, 0.07, K("primary"));
+    else s += MV("glow", `--d:2s;--o0:0.12;--dl:${-(i % 3)}s;`, seg(c, x, yc, x, y, K("outline"), 2.5) + dot(c, x, y, 0.05, K("outline")));
   }
   return s;
-}, { bg: C.sch, anim: 2, still: 0.8 });
+}, { anim: 2 });
 txt(0.95, 1.98, 6.8, 0.35, "48 kHz → se queda 1 de cada 3 → 16 kHz (1536 → 512 por bloque)", { size: 12, color: C.onv, anim: 3 });
 rect(0.6, 4.25, 7.3, 2.5, C.sch, { r: 0.45, anim: 4 });
-anim("alias_t", 0.7, 4.35, 7.1, 2.3, (t, c) => {
-  const x0 = 1.0, x1 = 7.6, yc = 5.6, fs = 16, sc = 0.16; // 1 in = 0.16 ms
-  const ms = (x) => (x - x0) * sc, sh = t * (1 / 2);
-  const hi = (x) => Math.cos(TAU * 10 * (ms(x) + sh)), lo = (x) => Math.cos(TAU * 6 * (ms(x) + sh));
-  let s = path_(curve(c, x0, x1, yc, 0.6, hi, 500), K("primary"), 2.5, 'opacity="0.75"');
-  s += path_(curve(c, x0, x1, yc, 0.6, lo, 300), K("tertiary"), 4);
-  for (let k = 0; ; k++) { const tm = k / fs - (sh % (1 / fs)); if (tm < 0) continue; const x = x0 + tm / sc; if (x > x1) break; s += dot(c, x, yc - 0.6 * hi(x), 0.07, K("on")); }
-  return s;
-}, { bg: C.sch, anim: 4, still: 0.2 });
-txt(0.95, 4.38, 6.8, 0.35, [{ t: "10 kHz", bold: true, color: C.primary }, { t: " muestreado a 16 kHz: los puntos caen sobre un tono falso de " }, { t: "6 kHz", bold: true, color: C.tertiary }], { size: 12, color: C.onv, anim: 5 });
+svgI("fir", 0.7, 4.35, 7.1, 2.3, (c) => {
+  const F_ = DAT.fir, x0 = 1.35, x1 = 7.55, yT = 4.75, yB = 6.25, X = (k) => x0 + (k / 24) * (x1 - x0), Y = (db) => yT + (-db / 100) * (yB - yT);
+  let s = box_(c, X(8), yT, X(24) - X(8), yB - yT, 0.05, K("tc"), 'opacity="0.45"');
+  s += seg(c, x0, yB, x1, yB, K("ov"), 2) + seg(c, x0, yT, x0, yB, K("ov"), 2);
+  for (const db of [0, -50, -100]) s += tx(c, x0 - 0.42, Y(db) + 0.05, String(db), 9, K("onv"), 'font-family="Google Sans Code"');
+  for (const k of [0, 7, 8, 16, 24]) s += tx(c, X(k) - 0.08, yB + 0.2, String(k), 9, K("onv"), 'font-family="Google Sans Code"');
+  let d = "";
+  F_.f.forEach((k, i) => (d += (i ? "L" : "M") + P(c, X(k), Y(F_.db[i]))));
+  s += path_(d, K("primary"), 4);
+  s += seg(c, X(8), yT - 0.05, X(8), yB, K("tertiary"), 2.5, 'stroke-dasharray="6 5"');
+  s += dot(c, X(7), Y(F_.db_7k), 0.07, K("on"));
+  return s + tx(c, X(8) + 0.12, yT + 0.25, "lo de aquí se doblaría al bajar a 16 kHz", 10, K("otc"));
+}, { anim: 4 });
+txt(0.95, 4.38, 6.8, 0.35, [{ t: "Respuesta del FIR antialias", bold: true, color: C.on }, { t: ` (dB contra kHz): ${DAT.fir.db_7k} dB en 7 kHz, ${DAT.fir.db_8k} dB en 8 kHz` }], { size: 12, color: C.onv, anim: 5 });
 const facts17 = [
   [{ t: "Diezmar: ", bold: true }, { t: "quedarse con 1 de cada 3 muestras." }],
   [{ t: "Aliasing: ", bold: true }, { t: "a 16 kHz solo cabe hasta 8 kHz; lo de arriba se dobla y aparece como un tono falso." }],
@@ -899,6 +1174,121 @@ const facts17 = [
 const yy17 = [1.9, 2.4, 3.3, 4.2, 5.1];
 facts17.forEach((runs, i) => txt(8.15, yy17[i], 4.55, i === 0 ? 0.45 : 0.85, runs, { size: 13, color: C.on, ls: 1.05, anim: 6 + i }));
 txt(8.15, 6.05, 4.55, 0.7, "16 kHz basta para el autoencoder (bandas hasta ~7 kHz).", { size: 13, color: C.onv, ls: 1.05, anim: 11 });
+footer();
+
+// =========================== 17b. Autoencoder ===========================
+slide(`Al final de la cadena está el autoencoder, que es quien decide si el motor suena raro. Esta presentación es de la cadena de audio, pero conviene ver qué recibe y qué hace.
+
+Recibe el haz ya limpio y diezmado a 16 kHz. Cada 32 ms calcula una trama log-mel: FFT de 1024 muestras, energía agrupada en 64 bandas en escala mel y pasada a decibeles. Toma las últimas 5 tramas, 192 ms de audio, y las junta en 320 números. El recuadro que avanza sobre el espectrograma, que es el haz real del M7 en la prueba con música, es esa ventana de entrada.
+
+La red comprime esos 320 números a un cuello de botella pequeño y luego intenta reconstruirlos. Se entrena solo con sonido normal: aprende a reconstruir bien lo normal y mal lo que nunca ha visto. El error de reconstrucción es el score de anomalía.
+
+En la placa, el log-mel de una trama tarda 195 microsegundos y la red 1.37 milisegundos, unos 4 % de CPU del M7. Un error suelto es ruidoso, así que el score es el promedio de las últimas 32 ventanas, unos 1.25 segundos de retraso; la siguiente diapositiva explica por qué 32.
+
+Hoy la red es la de la prueba con ToyCar: falta entrenarla con grabaciones de los motores.`);
+header("Autoencoder", "Lo que hace el autoencoder con el haz");
+rect(0.6, 1.85, 5.3, 3.35, C.sch, { r: 0.4, anim: 2 });
+txt(0.85, 1.92, 4.9, 0.35, "log-mel del haz del M7 (prueba con música)", { size: 12, color: C.onv, anim: 2 });
+svgI("melhaz", 0.7, 2.25, 5.1, 2.9, (c) => {
+  const M = DAT.logmel.haz, x0 = 0.9, x1 = 5.65, yT = 2.35, yB = 5.05;
+  let s = heat(c, x0, yT, x1 - x0, yB - yT, M, rampMel);
+  const fw = (x1 - x0) * (0.192 / 6.0) * 4;          // ventana de 5 tramas (192 ms), ensanchada ×4 para que se vea
+  s += `<clipPath id="cpMelH"><rect x="${c.X(x0)}" y="${c.Y(yT)}" width="${c.S(x1 - x0)}" height="${c.S(yB - yT)}"/></clipPath>`;
+  return s + `<g clip-path="url(#cpMelH)">` + MV("slide", `--d:8s;--tx:${PX_(c.S(x1 - x0 - fw))};--ty:0px;`, `<rect x="${c.X(x0)}" y="${c.Y(yT)}" width="${c.S(fw)}" height="${c.S(yB - yT)}" fill="none" stroke="${K("tertiary")}" stroke-width="4" rx="6"/>`) + "</g>";
+}, { anim: 2 });
+{
+  const hs = [2.4, 1.8, 1.2, 0.65, 1.2, 1.8, 2.4], cy = 3.55;
+  hs.forEach((h, i) => pill(6.1 + i * 0.45, cy - h / 2, 0.3, h, i === 3 ? C.tertiary : C.primary, { anim: 3 + (i < 3 ? 0 : i === 3 ? 1 : 2), fx: { k: "pulseY", s: 0.86, dur: 1, delay: i * 0.12, html: true } }));
+  txt(5.9, 4.85, 1.6, 0.3, "comprime", { size: 12, color: C.onv, align: "center", anim: 3 });
+  txt(7.35, 4.85, 1.7, 0.3, "reconstruye", { size: 12, color: C.onv, align: "center", anim: 5 });
+}
+img(9.75, 2.2, 1.5, 1.5, "cookie7_tertiary.png", { anim: 6, fx: { k: "spin", dur: 28 } });
+label(9.75, 2.2, 1.5, 1.5, [{ t: "error", size: 20, bold: true, br: true }, { t: "= score", size: 12 }], { color: C.onTertiary, anim: 6 });
+txt(9.45, 3.85, 3.25, 1.35, "Entrenado solo con sonido normal: lo normal se reconstruye bien (error bajo); lo nuevo, mal (error alto).", { size: 13, color: C.onv, ls: 1.05, anim: 6 });
+[["64 × 5", "bandas mel × tramas (192 ms) = 320 valores", C.pc, C.opc, C.primary],
+ ["195 µs + 1.37 ms", "log-mel + red por bloque en el M7 (~4 % CPU)", C.sch, C.onv, C.primary],
+ ["N = 32", "score = promedio de 32 ventanas (~1.25 s)", C.tc, C.otc, C.tertiary]].forEach(([big, d, bg, fg, bc], i) => {
+  const x = 0.6 + i * 4.1;
+  rect(x, 5.4, 3.9, 1.35, bg, { r: 0.4, anim: 7 + i });
+  txt(x + 0.25, 5.45, 3.5, 0.6, big, { font: F.h, size: 24, bold: true, color: bc, anim: 7 + i });
+  txt(x + 0.25, 6.02, 3.5, 0.65, d, { size: 12, color: fg, ls: 1.05, anim: 7 + i });
+});
+txt(9.45, 5.05, 3.25, 0.3, "modelo actual: de prueba (ToyCar)", { size: 11, color: C.outline, anim: 6 });
+footer();
+
+// =========================== 17b. Precisión contra reacción ===========================
+slide(`La diapositiva anterior dijo que el score es el promedio de las últimas 32 ventanas. ¿Por qué 32? Cada 32 ms sale un error de reconstrucción, pero un solo valor es ruidoso. El score es la media de las últimas N ventanas. Más ventanas = score más estable y mejor AUC, pero se tarda más en reaccionar.
+
+Retraso ≈ 32 ms del bloque + 192 ms de las 5 tramas + N × 32 ms + 1.6 ms de cálculo. El cálculo del modelo es menos del 1 % del retraso: lo que manda es N.
+
+Ojo: estos números son del modelo de prueba, el de 64 bandas entrenado sobre ToyCar (1080 clips normales y 1059 con anomalía), no de los motores:
+N = 1: 0.26 s, AUC 0.683
+N = 8: 0.49 s, AUC 0.711
+N = 16: 0.74 s, AUC 0.726
+N = 32: 1.25 s, AUC 0.740
+N = 64: 2.28 s, AUC 0.758
+N = 128: 4.33 s, AUC 0.782
+
+El AUC sube sin un codo claro, pero cada segundo extra rinde menos: de 16 a 32 ventanas gana 0.03 de AUC por segundo, de 32 a 64 solo 0.02 y de 64 a 128 0.01. Por eso se eligió N = 32, unos 1.25 s. Coincide con lo que reporta un autoencoder igual al de MLPerf Tiny.
+
+Si hiciera falta reaccionar antes se pueden usar dos medias: una corta (8 a 16 ventanas) para la advertencia y la de 32 para la anomalía. Una falla provocada en el motor debería ser mucho más clara que las anomalías sutiles de ToyCar; los números se volverán a medir con grabaciones reales.
+
+Nota: el eje del AUC empieza en 0.60 para que se vean las diferencias.`);
+header("Autoencoder", "Precisión contra reacción");
+txt(0.6, 1.62, 8.6, 0.35, "Promediar más ventanas del score mejora el AUC, pero tarda más en avisar", { size: 16, color: C.onv, anim: 1 });
+{
+  const rows = [[1, 0.26, 0.683], [8, 0.49, 0.711], [16, 0.74, 0.726], [32, 1.25, 0.740], [64, 2.28, 0.758], [128, 4.33, 0.782]];
+  const y0 = 2.55, dy = 0.66, bx = 1.75, bmax = 4.3, ax = 7.25, amax = 1.0;
+  txt(0.6, 2.13, 1.0, 0.3, "N", { size: 13, bold: true, color: C.onv, anim: 2 });
+  txt(bx, 2.13, 3.0, 0.3, "Retraso total", { size: 13, bold: true, color: C.onv, anim: 2 });
+  txt(ax, 2.13, 1.9, 0.3, "AUC (desde 0.60)", { size: 13, bold: true, color: C.onv, anim: 2 });
+  rows.forEach(([n, d, auc], i) => {
+    const y = y0 + i * dy, hi = n === 32, a = 3 + i;
+    if (hi) pill(0.45, y - 0.07, 8.75, 0.6, C.sch, { anim: a });
+    txt(0.6, y, 1.1, 0.46, [{ t: "N = " }, { t: String(n), font: F.m }], { size: 15, bold: hi, color: hi ? C.primary : C.on, valign: "middle", anim: a });
+    const len = Math.max(0.46, (bmax * d) / 4.33);
+    pill(bx, y, len, 0.46, hi ? C.primary : C.schh, { anim: a, grow: true });
+    txt(bx + len + 0.12, y, 1.1, 0.46, [{ t: d.toFixed(2), font: F.m }, { t: " s" }], { size: 14, bold: hi, color: hi ? C.primary : C.onv, valign: "middle", anim: a });
+    const al = ((auc - 0.6) / 0.2) * amax;
+    pill(ax, y + 0.08, al, 0.3, hi ? C.tertiary : C.tc, { anim: a, grow: true });
+    txt(ax + al + 0.1, y, 0.85, 0.46, auc.toFixed(3), { font: F.m, size: 14, bold: hi, color: hi ? C.tertiary : C.onv, valign: "middle", anim: a });
+  });
+  txt(0.6, 6.5, 8.6, 0.3, "Modelo de 64 bandas · ToyCar: 1080 clips normales y 1059 con anomalía", { size: 12, color: C.outline, anim: 9 });
+}
+rect(9.45, 1.95, 3.25, 4.8, C.pc, { r: 0.6, anim: 9 });
+kicker(9.8, 2.3, "Elegido", C.primary, { anim: 9 });
+txt(9.8, 2.6, 2.8, 1.0, "N = 32", { font: F.h, size: 46, bold: true, color: C.opc, anim: 9 });
+txt(9.8, 3.65, 2.7, 0.9, [{ t: "≈ ", bold: true, size: 22 }, { t: "1.25", font: F.m, bold: true, size: 22 }, { t: " s", bold: true, size: 22, br: true }, { t: "de retraso", size: 16 }], { color: C.opc, anim: 10 });
+txt(9.8, 4.65, 2.7, 0.4, [{ t: "AUC ", size: 16 }, { t: "0.740", font: F.m, bold: true, size: 18 }], { color: C.opc, anim: 10 });
+txt(9.8, 5.2, 2.65, 1.4, "Después, cada segundo extra rinde cada vez menos. Números del modelo de prueba (ToyCar).", { size: 13, color: C.opc, ls: 1.05, anim: 10 });
+footer();
+
+// =========================== 17c. La cadena con música real ===========================
+slide(`Así se ve toda la cadena con sonido real. Es la prueba con música de docs/test_gera/turret_opera: la bocina JBL, de frente, tocaba los motores simulados interpretando Turret Opera, y un celular, fuera del arco, ponía otra melodía con ráfagas de ruido. El enfoque era el normal, 90° más o menos 30°, con la máscara por banda hasta 4 kHz y calibrada.
+
+Las tres franjas son espectrogramas log-mel de 6 segundos. Arriba, el archivo que sonó en la bocina. En medio, el que sonó en el celular. Abajo, lo que salió del M7: el haz filtrado a 16 kHz. La alineación entre los tres es aproximada, porque las fuentes no estaban sincronizadas con la grabación.
+
+En el registro de la placa, durante la música el ángulo quedó dentro del arco 66 segundos, fuera 9 y sin fuente clara 25, con mediana de 95°. En promedio, el 67 % de la energía con dirección venía del arco y la compuerta estuvo abierta el 85 % del tiempo. El nivel medio fue de −61.6 dBFS en los micrófonos y −65.9 dBFS en el haz.`);
+header("Pruebas reales", "La cadena con música real");
+[["motor", "lo que sonó en la bocina (motores simulados, de frente)", C.primary], ["celular", "lo que sonó en el celular (fuera del arco)", C.tertiary], ["haz", "lo que salió del M7 (haz filtrado, 16 kHz)", C.opc]].forEach(([k, lbl, col], i) => {
+  const y = 1.85 + i * 1.62;
+  rect(0.6, y, 8.4, 1.5, C.sch, { r: 0.35, anim: 2 + i });
+  txt(0.85, y + 0.05, 7.9, 0.3, lbl, { size: 12, bold: true, color: col, anim: 2 + i });
+  svgI("mel_" + k, 0.7, y + 0.35, 8.2, 1.1, (c) => {
+    const x0 = 0.85, x1 = 8.8, yT = y + 0.38, yB = y + 1.4;
+    let s = heat(c, x0, yT, x1 - x0, yB - yT, DAT.logmel[k], rampMel);
+    s += `<clipPath id="cpMR${i}"><rect x="${c.X(x0)}" y="${c.Y(yT)}" width="${c.S(x1 - x0)}" height="${c.S(yB - yT)}"/></clipPath>`;
+    return s + `<g clip-path="url(#cpMR${i})">` + MV("slide", `--d:8s;--tx:${PX_(c.S(x1 - x0))};--ty:0px;${HID}`, seg(c, x0, yT, x0, yB, K("on"), 2.5)) + "</g>";
+  }, { anim: 2 + i });
+});
+txt(0.6, 6.7, 8.4, 0.3, "log-mel de 6 s de cada archivo; alineación aproximada", { size: 11, color: C.outline, anim: 5 });
+rect(9.25, 1.85, 3.45, 4.75, C.pc, { r: 0.45, anim: 6 });
+txt(9.5, 1.95, 3.0, 0.35, "Registro de la placa", { size: 15, bold: true, color: C.opc, anim: 6 });
+[[["66", " s"], "dentro del arco (9 s fuera, 25 s sin fuente)"], [["95", "°"], "ángulo mediano"], [["85", " %"], "del tiempo con la compuerta abierta"], [["67", " %"], "de lo que tiene dirección venía del arco"]].forEach(([[n, u], d], i) => {
+  const y = 2.4 + i * 1.02;
+  txt(9.5, y, 3.0, 0.5, [{ t: n, font: F.m }, { t: u }], { size: 22, bold: true, color: C.primary, anim: 7 + i });
+  txt(9.5, y + 0.48, 3.0, 0.5, d, { size: 12, color: C.opc, ls: 1.0, anim: 7 + i });
+});
 footer();
 
 // =========================== 18. Prueba 1 ===========================
@@ -1043,12 +1433,13 @@ const glos = [
   ["Aliasing", "frecuencia por encima de Nyquist que, al muestrear, aparece disfrazada de otra más baja."],
   ["Aliasing espacial", "lo mismo en el espacio: con micrófonos a más de media λ, dos direcciones dan la misma señal."],
   ["Antialias", "filtro que quita lo que no cabe antes de bajar la frecuencia de muestreo."],
+  ["Autoencoder", "red que comprime y reconstruye su entrada; el error de reconstrucción es el score."],
   ["Beamforming", "combinar varios micrófonos para escuchar mejor en una dirección."],
   ["Bin (banda)", "cada frecuencia que entrega la FFT; separadas fs / N."],
   ["Calibración de fase", "medir la fase real de cada par con ruido desde una dirección conocida y guardar la diferencia con la ideal para corregirla."],
   ["Campo cercano", "fuente tan cerca que el frente de onda llega curvo y no plano."],
   ["Coherencia", "qué tan estable es la fase de un par de una trama a otra (0 a 1)."],
-  ["Compuerta", "ganancia única del bloque (1 o 0.1) para las bandas que la máscara no decide."],
+  ["Compuerta", "una sola ganancia por salto (10.7 ms), de 0.1 a 1, para las bandas que la máscara no decide: < 140 Hz y > 4 kHz."],
   ["dB", "decibel: 10·log₁₀ de una razón de potencias; −20 dB = una décima de la amplitud."],
   ["dBFS", "dB respecto al máximo que el sistema puede representar (0 dBFS)."],
   ["Delay-and-sum", "retrasar cada micrófono para alinear lo del enfoque y promediar."],
@@ -1061,6 +1452,7 @@ const glos = [
   ["FIR", "filtro cuya salida es una suma ponderada de las últimas entradas; cada peso es un coeficiente."],
   ["GCC", "correlación cruzada generalizada: Xᵢ · Xⱼ* por bin, para medir el retardo de un par."],
   ["I2S / SAI", "protocolo de audio digital / periférico del STM32 que lo recibe."],
+  ["Log-mel", "energía por bandas en escala mel (como oímos), en decibeles: la entrada del autoencoder."],
   ["Longitud de onda (λ)", "lo que mide un ciclo en el aire: λ = c / f."],
   ["Máscara", "ganancia por banda: 1 si la banda viene del arco, 0.1 si no."],
   ["Muestra", "valor de la señal medido en un instante."],
@@ -1069,7 +1461,9 @@ const glos = [
   ["Ondas estacionarias", "máximos y mínimos fijos que forman los rebotes de un tono en una sala."],
   ["Overlap-add", "reconstruir sumando ventanas traslapadas después de la STFT inversa."],
   ["Par de micrófonos", "dos micrófonos cuyo retardo se compara; 4 micrófonos forman 6 pares."],
+  ["Patrón polar", "cuánto deja pasar el haz según la dirección de llegada, a una frecuencia."],
   ["PHAT", "dividir cada bin entre su magnitud: solo queda la fase."],
+  ["Respuesta en frecuencia", "cuánto deja pasar un filtro cada frecuencia, en dB."],
   ["Retardo", "cuánto después llega el sonido a un micrófono que a otro."],
   ["SRP-PHAT", "probar los 360 ángulos sumando el GCC-PHAT de los 6 pares; el máximo es el DOA."],
   ["SRP-PHAT por bin", "lo mismo dentro de una sola banda: los 6 pares votan por cada dirección candidata."],
@@ -1078,22 +1472,44 @@ const glos = [
 ];
 for (let part = 0; part < 2; part++) {
   slide(part === 0
-    ? `Glosario, primera parte: los términos de la presentación en orden alfabético, de aliasing a FFT. Sirve como referencia rápida al repasar; cada término se explicó con un dibujo la primera vez que apareció.`
-    : `Glosario, segunda parte: de FIR a ventana. Con esto se cierra la cadena de audio: captura, DOA con SRP-PHAT, beamforming, máscara por dirección con compuerta y diezmado a 16 kHz.`);
+    ? `Glosario, primera parte: los términos de la presentación en orden alfabético, de aliasing a FIR. Sirve como referencia rápida al repasar; cada término se explicó con un dibujo la primera vez que apareció.`
+    : `Glosario, segunda parte: de GCC a ventana. Con esto se cierra la cadena de audio: captura, DOA con SRP-PHAT, beamforming, máscara por dirección con compuerta y diezmado a 16 kHz.`);
   header("Glosario", part === 0 ? "Glosario (1 de 2)" : "Glosario (2 de 2)");
-  const items = part === 0 ? glos.slice(0, 18) : glos.slice(18);
+  const items = part === 0 ? glos.slice(0, 20) : glos.slice(20);
   items.forEach(([t, d], i) => {
-    const col = i < 9 ? 0 : 1, row = i % 9, x = 0.6 + col * 6.15, y = 1.7 + row * 0.56;
-    txt(x, y, 5.95, 0.54, [{ t: t + ": ", bold: true, color: C.primary }, { t: d }], { size: 12.5, color: C.on, ls: 1.0, anim: 2 + row });
+    const col = i < 10 ? 0 : 1, row = i % 10, x = 0.6 + col * 6.15, y = 1.62 + row * 0.505;
+    txt(x, y, 5.95, 0.5, [{ t: t + ": ", bold: true, color: C.primary }, { t: d }], { size: 12, color: C.on, ls: 1.0, anim: 2 + Math.min(row, 9) });
   });
   img(11.85, 0.45, 0.85, 0.85, part === 0 ? "cookie9_pc.png" : "clover_sc.png", { anim: 1, fx: { k: "spin", dur: part === 0 ? 36 : 32 } });
   footer();
 }
 
+// Barra de avance (pista ov, relleno primary) en las diapositivas con pie, bajo el texto del pie
+deck.forEach((s, i) => {
+  if (!s.progress) return;
+  const x = 0.6, w = W - 1.2, y = 7.33, h = 0.05;
+  s.items.push({ t: "rect", x, y, w, h, fill: C.ov, r: h / 2 },
+    { t: "rect", x, y, w: w * (i + 1) / deck.length, h, fill: C.primary, r: h / 2 });
+});
+
 // ============================ salida PPTX ============================
 // El nombre lleva el grupo de entrada y el índice del elemento, para encontrarlo en el XML.
 const nm = (o, i) => (o.anim ? `anim${o.anim}_` : "") + `it${i}`;
 const { L: GL2, renderGif } = require("./gifs");
+const { execFileSync: EFS } = require("child_process");
+// SVG -> PNG al doble de resolución con rsvg-convert (fuentes de ../fuentes)
+function renderPng(name, o) {
+  const dir = path.join(process.env.RAYMOD_TMP || require("os").tmpdir(), "raymod-dsp-png");
+  fs.mkdirSync(dir, { recursive: true });
+  const Wp = o.w * 144, Hp = o.h * 144;
+  const c = { X: (v) => (v - o.x) * 144, Y: (v) => (v - o.y) * 144, S: (v) => v * 144 };
+  const svgf = path.join(dir, name + ".svg"), png = path.join(dir, name + ".png");
+  fs.writeFileSync(svgf, `<svg xmlns="http://www.w3.org/2000/svg" width="${Wp * 2}" height="${Hp * 2}" viewBox="0 0 ${Wp} ${Hp}">${o.draw(c)}</svg>`);
+  const conf = path.join(dir, "fonts.conf");
+  fs.writeFileSync(conf, `<?xml version="1.0"?><!DOCTYPE fontconfig SYSTEM "fonts.dtd"><fontconfig><include ignore_missing="yes">/etc/fonts/fonts.conf</include><dir>${FONTS}</dir></fontconfig>`);
+  EFS("rsvg-convert", ["-o", png, svgf], { env: { ...process.env, FONTCONFIG_FILE: conf } });
+  return png;
+}
 const ANIM = path.join(OUT, "animados");
 const COOK = {
   "cookie12_pc.png": { n: 12, a: 0.09, color: C.pc, k: 590 / 600 }, "cookie9_primary.png": { n: 9, a: 0.12, color: C.primary, k: 392 / 400 },
@@ -1169,13 +1585,10 @@ async function writePptx(file) {
       const objectName = nm(o, i);
       if (o.pptx === false) return;
       const base = o.file ? o.file.replace(".png", "") : o.special || o.t;
-      const g = o.t === "gif" ? o
-        : o.t === "anim" ? { name: `s${String(si + 1).padStart(2, "0")}_${o.name}`, x: o.x, y: o.y, w: o.w, h: o.h, bg: o.bg, loop: o.loop, fps: o.fps, layers: [o.frame] }
-        : autoGif(o, `s${String(si + 1).padStart(2, "0")}_${base}_${i}`);
-      if (g) {
-        const file = renderGif(g, ANIM);
-        sl.addImage({ path: file, x: g.x, y: g.y, w: g.w, h: g.h, objectName, altText: g.name });
-        placed[si].push({ t: "img", x: g.x, y: g.y, w: g.w, h: g.h, src: file, gif: g.name, bg: g.bg });
+      if (o.t === "svg") {            // diagrama fijo como PNG (sin GIF: Canva no los conserva y el usuario no los quiere)
+        const file = renderPng(`s${String(si + 1).padStart(2, "0")}_${o.name}`, o, base);
+        sl.addImage({ path: file, x: o.x, y: o.y, w: o.w, h: o.h, objectName, altText: o.name });
+        placed[si].push({ t: "img", x: o.x, y: o.y, w: o.w, h: o.h, src: file });
         return;
       }
       placed[si].push(o);
@@ -1211,7 +1624,7 @@ async function writePptx(file) {
 
 // Entradas (fade escalonado, "con la anterior") + énfasis en bucle hasta el final de la diapositiva
 // (giro, crecer/encoger, rutas de movimiento de ida y vuelta) + transición de desvanecido.
-const NATIVE_EMPH = false; // los énfasis nativos duplicarían el movimiento de los GIF
+const NATIVE_EMPH = true; // sin GIF: lo que gira o flota usa los énfasis nativos de PowerPoint
 function timingXml(slideXml, s) {
   const found = [];
   const re = /<p:(sp|pic|cxnSp)>\s*<p:nv\w+>\s*<p:cNvPr id="(\d+)" name="(?:anim(\d+)_)?it(\d+)"/g;
@@ -1341,6 +1754,9 @@ function itemHtml(o, i, live) {
     if (live && o.special === "polar") inner = `<img src="${src("polar_base.png")}" alt="">${polarOverlay()}`;
     else if (live && o.morph) inner = morphSvg(o.morph);
     else inner = `<img src="${src(o.file)}" alt="">`;
+  } else if (o.t === "svg") {
+    const c = { X: (v) => (v - o.x) * PX, Y: (v) => (v - o.y) * PX, S: (v) => v * PX };
+    inner = `<svg viewBox="0 0 ${(o.w * PX).toFixed(1)} ${(o.h * PX).toFixed(1)}" width="100%" height="100%" style="overflow:hidden">${o.draw(c)}</svg>`;
   } else if (o.t === "anim") {
     const Wp = o.w * PX, Hp = o.h * PX, n = Math.round(o.loop * o.fps);
     const c = { X: (v) => (v - o.x) * PX, Y: (v) => (v - o.y) * PX, S: (v) => v * PX };
@@ -1391,6 +1807,7 @@ html,body{margin:0}body{width:1920px;height:1080px;position:relative;overflow:hi
 function deckHtml() {
   const spring = springEasing(0.48, 12.5);
   const slides = deck.map((s, i) => `<section class="slide" aria-label="Diapositiva ${i + 1}">${s.items.map((o, k) => itemHtml(o, k, true)).join("")}</section>`).join("\n");
+  const extraCss = deck.map((s) => s.css || "").join("\n");
   return `<!doctype html>
 <html lang="es">
 <head>
@@ -1427,6 +1844,26 @@ html,body{margin:0;height:100%;background:#0C0E13;overflow:hidden}
 .slide:not(.active) .fx-morphR>.shape{animation-play-state:paused}
 @keyframes morphr{0%,100%{border-radius:100px}33%{border-radius:40px 150px 40px 150px}66%{border-radius:150px 50px 150px 50px}}
 .overlay{position:absolute;inset:0}
+${extraCss}
+.stonly{display:none}
+.mv{animation-duration:var(--d,4s);animation-delay:var(--dl,0s);animation-iteration-count:infinite;will-change:transform,opacity}
+.slide:not(.active) .mv{animation-play-state:paused}
+.mv-travel{animation-name:mvTravel;animation-timing-function:linear}
+@keyframes mvTravel{0%{translate:0 0;opacity:0}12%{opacity:1}82%{opacity:1}100%{translate:var(--tx,0) var(--ty,0);opacity:0}}
+.mv-slide{animation-name:mvSlide;animation-timing-function:linear}
+.mv-kf{animation-timing-function:linear}
+.mv-step{animation-name:mvSlide;animation-timing-function:steps(var(--n),end)}
+@keyframes mvSlide{from{translate:0 0;opacity:1}to{translate:var(--tx,0) var(--ty,0);opacity:1}}
+.mv-flash{animation-name:mvFlash;animation-timing-function:ease-out}
+@keyframes mvFlash{0%{opacity:0}8%{opacity:1}45%{opacity:0}100%{opacity:0}}
+.mv-spin{animation-name:mvSpin;animation-timing-function:linear}
+@keyframes mvSpin{from{rotate:0deg;opacity:1}to{rotate:360deg;opacity:1}}
+.mv-swing{animation-name:mvSwing;animation-timing-function:cubic-bezier(.45,0,.25,1);animation-direction:alternate}
+@keyframes mvSwing{from{rotate:var(--a0,0deg);opacity:1}to{rotate:var(--a1,0deg);opacity:1}}
+.mv-glow{animation-name:mvGlow;animation-timing-function:ease-in-out;animation-direction:alternate}
+@keyframes mvGlow{from{opacity:var(--o0,.35)}to{opacity:1}}
+.mv-fill{animation-name:mvFill;animation-timing-function:linear;transform-box:fill-box;transform-origin:left center}
+@keyframes mvFill{0%{scale:0 1;opacity:1}50%{scale:1 1;opacity:1}56%{opacity:.25}100%{scale:1 1;opacity:.25}}
 .film{animation-name:film;animation-timing-function:steps(var(--n));animation-iteration-count:infinite}
 @keyframes film{to{translate:calc(var(--fw) * var(--n) * -1) 0}}
 .slide:not(.active) .film{animation-play-state:paused}
@@ -1443,7 +1880,8 @@ body:hover #hint{opacity:.8}
 @media (prefers-reduced-motion: reduce){
   .slide,.slide.active{transition:none}
   .slide.active .it{animation:fade .2s linear both;animation-delay:0s}
-  .fx,.fx>.shape,.overlay *,.film{animation:none!important}
+  .fx,.fx>.shape,.overlay *,.film,.mv{animation:none!important}
+  .stonly{display:inline}
   .wave,.ring,.block{display:none}
 }
 @keyframes fade{from{opacity:0}to{opacity:1}}
@@ -1510,7 +1948,7 @@ show((parseInt(location.hash.slice(1), 10) || 1) - 1);
   const px = (v) => Math.round(v * 144);
   const rows = ["diapositiva,archivo,x,y,ancho,alto,fondo"];
   placed.forEach((items, i) => items.filter((o) => o.gif).forEach((o) => rows.push(`${i + 1},${o.gif}.gif,${px(o.x)},${px(o.y)},${px(o.w)},${px(o.h)},#${o.bg}`)));
-  fs.writeFileSync(path.join(ANIM, "posiciones.csv"), rows.join("\n") + "\n");
+  // (sin GIF: no hay animados/)
   // Réplica del .pptx con los GIF, para revisar posición y bordes (no se publica)
   placed.forEach((items, i) => fs.writeFileSync(path.join(tmp, `pptx_${String(i + 1).padStart(2, "0")}.html`), slideHtml({ items })));
   console.log("ok", deck.length, "diapositivas");

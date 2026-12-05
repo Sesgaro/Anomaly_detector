@@ -50,7 +50,7 @@ typedef struct {
 
 #define IPC ((volatile ipc_t *)IPC_BASE)
 
-/* Muestras crudas del SAI para pc/mic_scope, cada 128 ms (mismo seq que ipc_t) */
+/* Muestras crudas del SAI para pc/mic_scope, cada 256 ms (mismo seq que ipc_t) */
 #define IPC_SCOPE_BASE (IPC_BASE + 0x1000u)
 #define IPC_SCOPE_N    1024
 

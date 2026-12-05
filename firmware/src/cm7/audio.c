@@ -215,7 +215,7 @@ bool audio_poll(float focus_deg, float aperture_deg, audio_block_t *out)
     outside_hist = (outside_hist << 1) | out->dsp.outside;
     out->interference = __builtin_popcountll(outside_hist) > 32;
 
-    if (++scope_div >= 4) {                    /* osciloscopio de la PC, cada 128 ms */
+    if (++scope_div >= 8) {                    /* osciloscopio de la PC, cada 256 ms */
         scope_div = 0;
         volatile ipc_scope_t *sc = IPC_SCOPE;
         const int off = AU_BLOCK - IPC_SCOPE_N;

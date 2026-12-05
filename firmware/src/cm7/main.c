@@ -149,13 +149,17 @@ int main(void)
             publish(&ab);
             const float *beam = au_dsp_beam16k();
             volatile int16_t *dst = IPC_BEAM->s[IPC_BEAM->wr % IPC_BEAM_SLOTS];
+            /* El AE ve el haz cuantizado a 16 bits, igual que los clips WAV con que se entrenó:
+             * en float las bandas vacías caen bajo el piso de cuantización y el error se dispara ×8 */
+            static float q[IPC_BEAM_N];
             for (int i = 0; i < IPC_BEAM_N; i++) {
                 float v = beam[i] * 32767.0f;
                 dst[i] = (int16_t)(v > 32767.0f ? 32767 : v < -32768.0f ? -32768 : v);
+                q[i] = dst[i] * (1.0f / 32768.0f);
             }
             __DMB();
             IPC_BEAM->wr++;
-            float e = ae_push_hop(beam);         /* autoencoder sobre el haz */
+            float e = ae_push_hop(q);            /* autoencoder sobre el haz */
             if (ae_cyc_mel > IPC->ae_mel_cyc_max) IPC->ae_mel_cyc_max = ae_cyc_mel;
             if (ae_cyc_nn > IPC->ae_nn_cyc_max) IPC->ae_nn_cyc_max = ae_cyc_nn;
             if (e >= 0) {

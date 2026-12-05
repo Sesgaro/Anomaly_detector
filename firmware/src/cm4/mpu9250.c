@@ -1,5 +1,5 @@
 #include "mpu9250.h"
-#include "ina3221.h"          /* hi2c1, compartido */
+#include "i2c1.h"
 #include <math.h>
 
 #define ADDR            (0x68 << 1)

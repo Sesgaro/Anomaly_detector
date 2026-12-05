@@ -74,11 +74,12 @@ enum {
 #define DL_FLAG_ETH_LINK     (1u << 1) /* enlace Ethernet con la PC    */
 #define DL_FLAG_AUDIO_OK     (1u << 2) /* audio_score_m es real        */
 #define DL_FLAG_DOA_VALID    (1u << 3) /* hay una fuente detectada     */
-#define DL_FLAG_INA_CRITICAL (1u << 4) /* pin CRITICAL del INA3221     */
+#define DL_FLAG_OVERCURRENT  (1u << 4) /* corriente >= current_crit_ma */
 #define DL_FLAG_VIB_OK       (1u << 5) /* vib_rms_mg es real           */
-#define DL_FLAG_INA_OK       (1u << 6) /* corrientes y voltaje reales  */
+#define DL_FLAG_CURRENT_OK   (1u << 6) /* corriente del motor real     */
+#define DL_FLAG_BUS_OK       (1u << 7) /* motor_bus_mv real (sin sensor por ahora) */
 
-/* Canal del INA3221 (0 = CH1 ... 2 = CH3) que mide el motor */
+/* Lugar de current_ma[] con la corriente del motor (ACS712); los otros van en 0 */
 #define DL_MOTOR_CH 0
 
 typedef struct __attribute__((packed)) {
@@ -87,8 +88,8 @@ typedef struct __attribute__((packed)) {
     int16_t  doa_ddeg;         /* décimas de grado                             */
     uint16_t audio_score_m;    /* error de reconstrucción ×1000                */
     uint16_t vib_rms_mg;       /* vibración RMS en mg                          */
-    int16_t  current_ma[3];    /* corriente de los 3 canales del INA3221 (mA)  */
-    uint16_t motor_bus_mv;     /* voltaje de la línea de 12 V del motor (mV)   */
+    int16_t  current_ma[3];    /* [DL_MOTOR_CH] = motor (mA); el resto sin uso */
+    uint16_t motor_bus_mv;     /* voltaje del motor (mV), con DL_FLAG_BUS_OK   */
     uint32_t uptime_ms;
 } dl_status_t;
 
@@ -97,8 +98,8 @@ typedef struct __attribute__((packed)) {
     uint16_t audio_anom_m;
     uint16_t vib_warn_mg;
     uint16_t vib_anom_mg;
-    uint16_t current_warn_ma;  /* límite WARNING del INA3221 (promedio)      */
-    uint16_t current_crit_ma;  /* límite CRITICAL del INA3221 (por muestra)  */
+    uint16_t current_warn_ma;  /* corriente del motor: advertencia (mA) */
+    uint16_t current_crit_ma;  /* corriente del motor: falla (mA)       */
 } dl_thresholds_t;
 
 /* Ángulos en décimas de grado, 0–3599: 0° izquierda, 90° frente, 180° derecha,

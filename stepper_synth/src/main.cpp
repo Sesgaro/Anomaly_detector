@@ -3,12 +3,14 @@
  * STEP sale del PWM por hardware. Los motores necesitan VIN (12-24 V).
  *
  * Fallas: Control Change en el canal 16, motor m = 0..3 (X, Y, Z, E), 0 = sin falla.
+ * Diente roto, desafinado y paso irregular además suben la corriente x1.5 (carga simulada).
  *   CC 20+m  diente roto: salta 1 paso de cada <valor>
  *   CC 24+m  patinado: baja la corriente (127 = 10 %)
  *   CC 28+m  desafinado: +valor x 0.1 %
  *   CC 32+m  paso irregular: periodo aleatorio (127 = ±30 %)
  *   CC 36+m  stealthChop (>= 64)
  *   CC 121   quita todas
+ *   CC 40    modo impresora 3D (>= 64): mueve los motores solo, como si imprimiera
  * Ej.: amidi -p hw:2,0,0 -S 'BF 14 32'. Cada cambio se anota en el serie. */
 #include <Arduino.h>
 #include <Adafruit_TinyUSB.h>
@@ -24,6 +26,7 @@
 #define MIN_HZ     30.0f  /* fuera de rango se cambia de octava */
 #define MAX_HZ     1500.0f
 #define R_SENSE    0.11f
+#define FAULT_LOAD 1.5f   /* corriente con falla mecánica: x1.5 de RUN_MA */
 
 struct Motor {
     const char *name;
@@ -143,7 +146,10 @@ static void all_off(void) {
 static void apply_tmc(Motor &mo) {
     if (!mo.ready)
         return;
-    mo.drv->rms_current((uint16_t)(RUN_MA * (1.0f - mo.slip * (0.9f / 127.0f))), 0.3f);
+    /* carga simulada: diente roto, desafinado o paso irregular suben la corriente
+     * +50 % (como un engrane que roza); el ACS712 de la H745 lo ve. Fuente 12 V 1.7 A */
+    float load = (mo.tooth || mo.detune || mo.jitter) ? FAULT_LOAD : 1.0f;
+    mo.drv->rms_current((uint16_t)(RUN_MA * load * (1.0f - mo.slip * (0.9f / 127.0f))), 0.3f);
     mo.drv->en_spreadCycle(!mo.stealth);
 }
 
@@ -164,10 +170,10 @@ static void fault_cc(uint8_t cc, uint8_t v) {
         return;
     Motor &mo = m[(cc - 20) % 4];
     switch ((cc - 20) / 4) {
-    case 0: mo.tooth = v < 2 ? 0 : v; mo.cnt = 0; set_freq(mo, mo.hz); break;
+    case 0: mo.tooth = v < 2 ? 0 : v; mo.cnt = 0; set_freq(mo, mo.hz); apply_tmc(mo); break;
     case 1: mo.slip = v; apply_tmc(mo); break;
-    case 2: mo.detune = v; set_freq(mo, mo.hz); break;
-    case 3: mo.jitter = v; set_freq(mo, mo.hz); break;
+    case 2: mo.detune = v; set_freq(mo, mo.hz); apply_tmc(mo); break;
+    case 3: mo.jitter = v; set_freq(mo, mo.hz); apply_tmc(mo); break;
     case 4: mo.stealth = v >= 64; apply_tmc(mo); break;
     }
     Serial.printf("[FALLA %lu ms] motor %s %s = %u\n", millis(), mo.name, kind[(cc - 20) / 4], v);
@@ -195,7 +201,123 @@ static bool config_tmc(Motor &mo) {
     return true;
 }
 
+/* --- Modo impresora: imita una impresora 3D sola (X, Y, Z, E), sin notas ---
+ * Por capa: retrae, viaja, sube Z, 2 perímetros y relleno (líneas o diagonales).
+ * Nunca hay más de 3 motores a la vez (Z solo se mueve con X/Y quietos). */
+#define STEPS_MM 5.0f   /* pasos completos por mm (80/mm a 1/16) */
+#define ACC_MS   60     /* rampa al arrancar y frenar cada movimiento */
+#define PRINT_HZ_MIN 10.0f  /* debajo, el wrap del PWM no cabe en 16 bits */
+
+struct Seg { uint16_t ms; float hz[4]; int8_t dir[4]; };   /* dir 0 = sin cambio */
+static bool printing;
+static Seg seg;
+static uint32_t seg_t0, ramp_t, layer;
+static int phase, seg_i;
+static float px, py, cx = 100, cy = 100, w = 40, h = 40;
+static uint32_t prnd = 12345;
+
+static float frand(float a, float b) {
+    prnd ^= prnd << 13; prnd ^= prnd >> 17; prnd ^= prnd << 5;
+    return a + (b - a) * (prnd & 0xFFFF) / 65535.0f;
+}
+
+static Seg move(float x, float y, float v, bool extrude) {
+    Seg s = {};
+    float dx = x - px, dy = y - py, len = fmaxf(sqrtf(dx * dx + dy * dy), 0.5f);
+    s.ms = (uint16_t)(len / v * 1000.0f);
+    s.hz[0] = fabsf(dx) / len * v * STEPS_MM; s.dir[0] = dx >= 0 ? 1 : -1;
+    s.hz[1] = fabsf(dy) / len * v * STEPS_MM; s.dir[1] = dy >= 0 ? 1 : -1;
+    if (extrude) { s.hz[3] = v * 0.8f; s.dir[3] = 1; }
+    px = x; py = y;
+    return s;
+}
+
+static Seg single(int axis, float hz, int8_t dir, uint16_t ms) {
+    Seg s = {};
+    s.ms = ms; s.hz[axis] = hz; s.dir[axis] = dir;
+    return s;
+}
+
+static Seg next_seg(void) {
+    static const int8_t kx[] = {-1, 1, 1, -1, -1}, ky[] = {-1, -1, 1, 1, -1};
+    for (;;) {
+        int i = seg_i++;
+        switch (phase) {
+        case 0: /* cambio de capa */
+            if (i == 0) return single(3, 600, -1, 60);                    /* retrae */
+            if (i == 1) { w = frand(30, 60); h = frand(30, 60); return move(cx - w / 2, cy - h / 2, 120, false); }
+            if (i == 2) return single(2, 300, 1, 120);                    /* sube Z */
+            if (i == 3) return single(3, 600, 1, 60);                     /* desretrae */
+            break;
+        case 1: /* 2 perímetros, el interior 1 mm adentro */
+            if (i < 10) {
+                float in = i < 5 ? 0.0f : 1.0f;
+                int k = i % 5;
+                return move(cx + kx[k] * (w / 2 - in), cy + ky[k] * (h / 2 - in), 40, k != 0);
+            }
+            break;
+        case 2: { /* relleno: ida y vuelta; capas impares en diagonal */
+            int lines = (int)((h - 4) / 2);
+            if (i < lines * 2) {
+                float y = cy - h / 2 + 2 + (i / 2) * 2, slope = layer % 2 ? 6.0f : 0.0f;
+                if (i % 2 == 0)
+                    return move((i / 2) % 2 == 0 ? cx + w / 2 - 2 : cx - w / 2 + 2, y + slope, 60, true);
+                return move(px, y + 2, 60, true);
+            }
+            layer++;
+            break;
+        }
+        }
+        phase = (phase + 1) % 3;
+        seg_i = 0;
+    }
+}
+
+static void printer_set(bool on) {
+    all_off();
+    printing = on;
+    if (on) {
+        phase = seg_i = 0;
+        layer = 0;
+        px = cx; py = cy;
+        seg = {};
+        seg_t0 = millis();
+    }
+    Serial.printf("[MODO %lu ms] %s\n", millis(), on ? "impresora" : "musica");
+}
+
+static void printer_poll(void) {
+    if (!printing)
+        return;
+    uint32_t t = millis() - seg_t0;
+    if (t >= seg.ms) {
+        seg = next_seg();
+        seg_t0 = millis();
+        t = 0;
+        for (int k = 0; k < N_MOTORS; k++) {
+            Motor &mo = m[k];
+            if (seg.dir[k])
+                digitalWrite(mo.dir, seg.dir[k] > 0);
+            bool hold = k != 2 || seg.hz[k] > 0; /* Z suelta entre capas: quieta chilla */
+            digitalWrite(mo.en, hold && mo.ready ? LOW : HIGH);
+        }
+        ramp_t = 0;
+    }
+    if (ramp_t && millis() - ramp_t < 5)
+        return;
+    ramp_t = millis();
+    float r = fminf(1.0f, fminf((t + 5) / (float)ACC_MS, (seg.ms - t) / (float)ACC_MS));
+    r = fmaxf(r, 0.3f);
+    for (int k = 0; k < N_MOTORS; k++) {
+        float hz = seg.hz[k] * r;
+        hz = hz >= PRINT_HZ_MIN ? hz : 0;
+        if (fabsf(hz - m[k].hz) > 0.5f) /* reprogramar el PWM sin cambio mete pasos de más */
+            set_freq(m[k], hz);
+    }
+}
+
 static void play_scale(void) { /* al arrancar: do-mi-sol-do */
+    delay(2000);   /* que la fuente y los drivers se asienten antes de sonar */
     static const uint8_t notes[] = {60, 64, 67, 72};
     for (uint8_t n : notes) {
         note_on(n);
@@ -244,19 +366,27 @@ void loop() {
     while (usb_midi.readPacket(p)) {
         uint8_t type = p[1] & 0xF0, chan = p[1] & 0x0F;
         if (chan == 15) { /* canal 16 = fallas */
-            if (type == 0xB0)
+            if (type == 0xB0 && p[2] == 40)
+                printer_set(p[3] >= 64);
+            else if (type == 0xB0)
                 fault_cc(p[2], p[3]);
             continue;
         }
         if (chan == 9) /* canal 10 = batería */
             continue;
+        if (printing && (type == 0x90 || type == 0x80)) /* imprimiendo, las notas no cuentan */
+            continue;
         if (type == 0x90 && p[3] > 0)
             note_on(p[2]);
         else if (type == 0x80 || type == 0x90)
             note_off(p[2]);
-        else if (type == 0xB0 && (p[2] == 120 || p[2] == 123)) /* all notes off */
+        else if (type == 0xB0 && (p[2] == 120 || p[2] == 123)) { /* all notes off */
+            if (printing)
+                printer_set(false);
             all_off();
+        }
     }
+    printer_poll();
 
     static uint32_t last;
     if (millis() - last < 1000)

@@ -10,8 +10,9 @@ import argparse, csv, glob, os, re, select, socket, struct, sys, termios, time
 FEATURES = ["ae", "vib_rms", "vib_crest", "vib_kurt", "i_mean", "i_std"]  # orden de anomaly.h
 PORT, MAGIC = 5006, 0x46594152
 PKT = struct.Struct("<IIIBB2x6ff")  # 44 bytes
-COLUMNS = ["t_pc", "seq", "t_ms", "valid"] + FEATURES + ["score", "level", "fault"]
+COLUMNS = ["t_pc", "seq", "t_ms", "valid"] + FEATURES + ["score", "level", "fault", "mode"]
 FALLA = re.compile(r"\[FALLA (\d+) ms\] (?:motor (\S+) (.+?) = (\d+)|todas quitadas)")
+MODO = re.compile(r"\[MODO \d+ ms\] (\w+)")
 
 
 def parse_packet(data):
@@ -27,9 +28,12 @@ def parse_packet(data):
 class Faults:
     """Estado de fallas a partir de las líneas [FALLA ...] de stepper_synth."""
     def __init__(self):
-        self.active = {}
+        self.active, self.mode = {}, "musica"
 
     def feed(self, line):
+        if mm := MODO.search(line):
+            self.mode = mm.group(1)
+            return True
         m = FALLA.search(line)
         if not m:
             return False
@@ -81,12 +85,12 @@ def record(out, skr_path):
                     *lines, buf = buf.split(b"\n")
                     for line in lines:
                         if faults.feed(line.decode(errors="replace")):
-                            print("  falla:", faults.label() or "(ninguna)")
+                            print(f"  modo {faults.mode}, falla:", faults.label() or "(ninguna)")
                 if sock in ready:
                     row = parse_packet(sock.recv(256))
                     if row is None:
                         continue
-                    row.update(t_pc=f"{time.time():.3f}", fault=faults.label())
+                    row.update(t_pc=f"{time.time():.3f}", fault=faults.label(), mode=faults.mode)
                     w.writerow(row)
                     f.flush()
                     n += 1
@@ -110,6 +114,7 @@ def self_test():
     assert f.label() == "Y patinado=90"
     f.feed("[FALLA 400 ms] todas quitadas")
     assert f.label() == "" and not f.feed("[TMC X] listo")
+    assert f.mode == "musica" and f.feed("[MODO 500 ms] impresora") and f.mode == "impresora"
     print("self-test OK")
 
 

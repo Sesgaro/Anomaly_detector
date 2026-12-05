@@ -15,7 +15,7 @@
 #define ETH_BEAM_PORT  5007
 #define ETH_BEAM_MAGIC 0x41594152u   /* "RAYA" */
 #define ETH_LOG_PORT   5008          /* texto del log */
-/* Muestras crudas (IPC_SCOPE) cada 128 ms en ETH_SCOPE_CHUNKS datagramas:
+/* Muestras crudas (IPC_SCOPE) cada 256 ms en ETH_SCOPE_CHUNKS datagramas:
  * {"MICS", uint32 bloque, uint8 trozo, uint8 trozos, uint8 doa_valid, uint8 0,
  *  float doa, float conf, 64 x 4 uint32} */
 #define ETH_SCOPE_PORT   5009
